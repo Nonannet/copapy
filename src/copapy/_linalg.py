@@ -1,10 +1,10 @@
 import math
 from typing import Any, Literal, Sequence, overload
 from functools import lru_cache
-from ._basic_types import value, ArrayNet, add_op, to_float, value_from_number, select_by_mask
+from ._basic_types import value, ArrayNet, add_op, to_float, value_from_number, select_by_mask, unifloat
 from ._arrays import array, _add_array_op
 from ._vectors import vector
-from ._tensors import tensor
+from ._tensors import tensor, RealTensorLike
 from ._casts import _cast_array
 from ._math import sqrt
 
@@ -223,7 +223,7 @@ def solve(a: Any, b: Any, pivot: bool = True) -> Any:
             packed = solve_arrays(a._force_array(), b._force_array())
             return vector._from_array(packed) if isinstance(b, vector) else tensor._from_array(packed)
 
-    values: list[value[float] | float] = _solve_values(a.values, b.values, n, len(b.values) // n, pivot)
+    values: list[unifloat] = _solve_values(a.values, b.values, n, len(b.values) // n, pivot)
     return vector(values) if isinstance(b, vector) else tensor(values, b.shape)
 
 
@@ -249,7 +249,7 @@ def inv(a: tensor[Any], pivot: bool = True) -> tensor[float]:
     return solve(a, tensor(identity), pivot)
 
 
-def det(a: tensor[Any]) -> value[float] | float:
+def det(a: tensor[Any]) -> unifloat:
     """Determinant of a square matrix (like numpy.linalg.det).
 
     Tensors up to 4 x 4 are expanded into scalar operations: additions and
@@ -348,16 +348,16 @@ def _solve_triangular_values(a: Sequence[Any], b: Sequence[Any], n: int, r: int,
     return [v if isinstance(v, value) else float(v) for row in x for v in row]
 
 
-def _rhs(b: Any, n: int) -> tensor[Any] | vector[Any]:
+def _rhs(b: Any, n: int) -> RealTensorLike:
     """Right-hand side as tensor or vector, checked to have n rows"""
     _no_array(b)
-    rhs: tensor[Any] | vector[Any] = b if isinstance(b, tensor | vector) else tensor(b)
+    rhs: RealTensorLike = b if isinstance(b, tensor | vector) else tensor(b)
     if rhs.ndim not in (1, 2) or rhs.shape[0] != n:
         raise ValueError(f"Shape mismatch: matrix ({n}, {n}) and right-hand side {rhs.shape}")
     return rhs
 
 
-def _solution(values: list[Any], b: tensor[Any] | vector[Any]) -> Any:
+def _solution(values: list[Any], b: RealTensorLike) -> Any:
     """Solution with the shape of b: a vector if b is a vector, otherwise a tensor"""
     return vector(values) if isinstance(b, vector) else tensor[Any](values, b.shape)
 

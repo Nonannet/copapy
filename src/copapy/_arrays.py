@@ -1,7 +1,8 @@
 from typing import Any, Generic, Literal, Sequence, Iterable, Callable, TypeVar, TypeAlias, overload
 from ._basic_types import value, Net, ArrayNet, ArrayConst, ArrayOp, ArrayElement, ArrayPack, \
      NumLike, transl_type, value_from_number, generic_sdb, to_float, add_op
-from ._helper_types import TNum
+from ._helper_types import TNum, BinOp
+from ._basic_types import uni, unifloat, uniint
 
 
 def _flatten(values: Any) -> tuple[list[Any], tuple[int, ...]]:
@@ -69,7 +70,7 @@ def convert_element(v: Any, dtype: str) -> Any:
     return v
 
 
-def _clamped_index(index: value[Any], dim: int) -> 'value[int] | int':
+def _clamped_index(index: value[Any], dim: int) -> 'uniint':
     """Index computed at runtime in the range [0, dim - 1]: negative indices
     count from the end (like Python), then the index is clamped"""
     if transl_type(index.dtype) != 'int':
@@ -146,9 +147,11 @@ def _from_bytes(net: ArrayNet, dtype: str) -> ArrayNet:
     assert isinstance(node.result, ArrayNet)
     return node.result
 
+IndexLike: TypeAlias = int | value[int] | slice
+"""Index of one dimension: a number, a copapy value (computed at runtime) or a slice"""
 
 # Nested sequences of numbers or copapy values of one type, up to 3 dimensions
-_Nested: TypeAlias = 'Sequence[TNum | value[TNum]] | Sequence[Sequence[TNum | value[TNum]]] | Sequence[Sequence[Sequence[TNum | value[TNum]]]]'
+NestedSequence: TypeAlias = 'Sequence[uni[TNum]] | Sequence[Sequence[uni[TNum]]] | Sequence[Sequence[Sequence[uni[TNum]]]]'
 
 
 class array(Generic[TNum]):
@@ -167,9 +170,9 @@ class array(Generic[TNum]):
     @overload
     def __init__(self: 'array[int]', values: Sequence[Any], dtype: Literal['int', 'bool', 'byte']) -> None: ...
     @overload
-    def __init__(self: 'array[int]', values: '_Nested[int]', dtype: None = None) -> None: ...
+    def __init__(self: 'array[int]', values: 'NestedSequence[int]', dtype: None = None) -> None: ...
     @overload
-    def __init__(self: 'array[float]', values: '_Nested[float]', dtype: None = None) -> None: ...
+    def __init__(self: 'array[float]', values: 'NestedSequence[float]', dtype: None = None) -> None: ...
     @overload
     def __init__(self, values: Sequence[Any], dtype: str | None = None) -> None: ...
     def __init__(self, values: Sequence[Any], dtype: str | None = None) -> None:
@@ -267,8 +270,8 @@ class array(Generic[TNum]):
     @overload
     def __getitem__(self, key: slice) -> 'array[TNum]': ...
     @overload
-    def __getitem__(self, key: 'int | value[int] | Sequence[int | value[int] | slice]') -> 'value[TNum] | array[TNum]': ...
-    def __getitem__(self, key: 'int | value[int] | slice | Sequence[int | value[int] | slice]') -> 'value[TNum] | array[TNum]':
+    def __getitem__(self, key: 'uniint | Sequence[IndexLike]') -> 'value[TNum] | array[TNum]': ...
+    def __getitem__(self, key: 'IndexLike | Sequence[IndexLike]') -> 'value[TNum] | array[TNum]':
         """Get an element (all dimensions indexed) or a sub-array (slices or fewer
         indices than dimensions). Sub-arrays are copied by a strided copy stencil."""
         keys = key if isinstance(key, Sequence) else (key,)
@@ -278,7 +281,7 @@ class array(Generic[TNum]):
             return self.element(self._flat_index(keys))  # type: ignore[arg-type]
 
         strides = _contiguous_strides(self.shape)
-        offset: int | value[int] = 0
+        offset: uniint = 0
         shape: list[int] = []
         new_strides: list[int] = []
         for i, k in enumerate(keys):
@@ -300,7 +303,7 @@ class array(Generic[TNum]):
         ret = self._strided(offset, tuple(shape), tuple(new_strides))
         return ret.element(0) if not shape else ret
 
-    def _strided(self, offset: 'int | value[int]', shape: tuple[int, ...], strides: tuple[int, ...]) -> 'array[TNum]':
+    def _strided(self, offset: 'uniint', shape: tuple[int, ...], strides: tuple[int, ...]) -> 'array[TNum]':
         """New array with the elements at offset + sum(index * stride)"""
         size = _size(shape)
         if size == 0:
@@ -401,9 +404,9 @@ class array(Generic[TNum]):
         return array._from_net(node.result, self.shape)
 
     @overload
-    def __add__(self: 'array[int]', other: 'array[int] | value[int] | int') -> 'array[int]': ...
+    def __add__(self: 'array[int]', other: 'array[int] | uniint') -> 'array[int]': ...
     @overload
-    def __add__(self, other: 'array[float] | value[float] | float') -> 'array[float]': ...
+    def __add__(self, other: 'array[float] | unifloat') -> 'array[float]': ...
     @overload
     def __add__(self: 'array[float]', other: 'array[Any] | NumLike') -> 'array[float]': ...
     @overload
@@ -414,9 +417,9 @@ class array(Generic[TNum]):
         return self._binary_op('add', other)
 
     @overload
-    def __radd__(self: 'array[int]', other: 'value[int] | int') -> 'array[int]': ...
+    def __radd__(self: 'array[int]', other: 'uniint') -> 'array[int]': ...
     @overload
-    def __radd__(self, other: 'value[float] | float') -> 'array[float]': ...
+    def __radd__(self, other: 'unifloat') -> 'array[float]': ...
     @overload
     def __radd__(self: 'array[float]', other: 'NumLike') -> 'array[float]': ...
     @overload
@@ -425,9 +428,9 @@ class array(Generic[TNum]):
         return self + other
 
     @overload
-    def __sub__(self: 'array[int]', other: 'array[int] | value[int] | int') -> 'array[int]': ...
+    def __sub__(self: 'array[int]', other: 'array[int] | uniint') -> 'array[int]': ...
     @overload
-    def __sub__(self, other: 'array[float] | value[float] | float') -> 'array[float]': ...
+    def __sub__(self, other: 'array[float] | unifloat') -> 'array[float]': ...
     @overload
     def __sub__(self: 'array[float]', other: 'array[Any] | NumLike') -> 'array[float]': ...
     @overload
@@ -438,9 +441,9 @@ class array(Generic[TNum]):
         return self._binary_op('sub', other)
 
     @overload
-    def __rsub__(self: 'array[int]', other: 'value[int] | int') -> 'array[int]': ...
+    def __rsub__(self: 'array[int]', other: 'uniint') -> 'array[int]': ...
     @overload
-    def __rsub__(self, other: 'value[float] | float') -> 'array[float]': ...
+    def __rsub__(self, other: 'unifloat') -> 'array[float]': ...
     @overload
     def __rsub__(self: 'array[float]', other: 'NumLike') -> 'array[float]': ...
     @overload
@@ -449,9 +452,9 @@ class array(Generic[TNum]):
         return self._binary_op('sub', other, reverse=True)
 
     @overload
-    def __mul__(self: 'array[int]', other: 'array[int] | value[int] | int') -> 'array[int]': ...
+    def __mul__(self: 'array[int]', other: 'array[int] | uniint') -> 'array[int]': ...
     @overload
-    def __mul__(self, other: 'array[float] | value[float] | float') -> 'array[float]': ...
+    def __mul__(self, other: 'array[float] | unifloat') -> 'array[float]': ...
     @overload
     def __mul__(self: 'array[float]', other: 'array[Any] | NumLike') -> 'array[float]': ...
     @overload
@@ -462,9 +465,9 @@ class array(Generic[TNum]):
         return self._binary_op('mul', other)
 
     @overload
-    def __rmul__(self: 'array[int]', other: 'value[int] | int') -> 'array[int]': ...
+    def __rmul__(self: 'array[int]', other: 'uniint') -> 'array[int]': ...
     @overload
-    def __rmul__(self, other: 'value[float] | float') -> 'array[float]': ...
+    def __rmul__(self, other: 'unifloat') -> 'array[float]': ...
     @overload
     def __rmul__(self: 'array[float]', other: 'NumLike') -> 'array[float]': ...
     @overload
@@ -482,9 +485,9 @@ class array(Generic[TNum]):
         return self._binary_op('mul', -1)
 
     @overload
-    def __pow__(self: 'array[int]', other: 'array[int] | value[int] | int') -> 'array[int]': ...
+    def __pow__(self: 'array[int]', other: 'array[int] | uniint') -> 'array[int]': ...
     @overload
-    def __pow__(self, other: 'array[float] | value[float] | float') -> 'array[float]': ...
+    def __pow__(self, other: 'array[float] | unifloat') -> 'array[float]': ...
     @overload
     def __pow__(self: 'array[float]', other: 'array[Any] | NumLike') -> 'array[float]': ...
     @overload
@@ -498,9 +501,9 @@ class array(Generic[TNum]):
         return self._binary_op('pow', other)
 
     @overload
-    def __rpow__(self: 'array[int]', other: 'value[int] | int') -> 'array[int]': ...
+    def __rpow__(self: 'array[int]', other: 'uniint') -> 'array[int]': ...
     @overload
-    def __rpow__(self, other: 'value[float] | float') -> 'array[float]': ...
+    def __rpow__(self, other: 'unifloat') -> 'array[float]': ...
     @overload
     def __rpow__(self: 'array[float]', other: 'NumLike') -> 'array[float]': ...
     @overload
@@ -719,7 +722,7 @@ class ArrayType(Generic[TNum]):
     """Number of dimensions (length of shape)"""
 
     # The elements are defined by _values if set, otherwise by _array
-    _values: tuple[TNum | value[TNum], ...] | None  # Element values
+    _values: tuple[uni[TNum], ...] | None  # Element values
     _array: array[Any] | None  # Packed array
     _element_refs: tuple[value[TNum], ...] | None  # Cached references into _array
     _packed: bool | None  # True/False: always/never use array stencils, None: by pack_threshold
@@ -780,7 +783,7 @@ class ArrayType(Generic[TNum]):
         return ret
 
     @property
-    def values(self) -> tuple[TNum | value[TNum], ...]:
+    def values(self) -> tuple[uni[TNum], ...]:
         """Flat tuple of all elements"""
         if self._values is not None:
             return self._values
@@ -794,7 +797,7 @@ class ArrayType(Generic[TNum]):
         """Type of the elements: 'int', 'float' or 'bool'"""
         return self._dtype
 
-    def map(self, func: Callable[[TNum | value[TNum]], Any]) -> 'ArrayType[Any]':
+    def map(self, func: Callable[[uni[TNum]], Any]) -> 'ArrayType[Any]':
         return self
 
     def size(self) -> int:
@@ -909,7 +912,7 @@ class ArrayType(Generic[TNum]):
             return self
         return type(self)._from_array(_op_result(a._binary_op(op, other, reverse), op))
 
-    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+    def _elementwise(self, other: Any, op: BinOp, array_op: str,
                      reverse: bool = False) -> Any:
         """Element-wise operation with an instance, a sequence or a scalar,
         by array stencils if applicable.
@@ -938,7 +941,7 @@ class ArrayType(Generic[TNum]):
         NotImplemented if the type of other implements the reflected operation"""
         return NotImplemented
 
-    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'ArrayType[Any]':
+    def _map_elements(self, other: Any, op: BinOp) -> 'ArrayType[Any]':
         """Element-wise operation without array stencils, other is
         converted by _elementwise_operand"""
         raise NotImplementedError(f"Element-wise operations are not supported for {type(self).__name__}")

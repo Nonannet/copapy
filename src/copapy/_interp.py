@@ -1,13 +1,13 @@
-from typing import Any, Sequence, TypeVar, overload
+from typing import Any, Sequence, overload
 import math
-from ._basic_types import value, ArrayNet, to_float, value_from_number, unifloat
+from ._basic_types import value, ArrayNet, to_float, value_from_number, unifloat, uni
 from ._arrays import array, ArrayType, ArrayLike1D, _add_array_op
 from ._vectors import vector
 from ._tensors import tensor
 from ._casts import cast, _cast_array
 from ._math import minimum, maximum
+from ._helper_types import U
 
-U = TypeVar("U", int, float)
 
 _METHODS = ('linear', 'previous', 'nearest')
 
@@ -16,11 +16,11 @@ _UNIFORM_TOLERANCE = 1e-6
 
 
 @overload
-def lerp(v1: value[U], v2: U | value[U], t: unifloat) -> value[float]: ...
+def lerp(v1: value[U], v2: uni[U], t: unifloat) -> value[float]: ...
 @overload
-def lerp(v1: U | value[U], v2: value[U], t: unifloat) -> value[float]: ...
+def lerp(v1: uni[U], v2: value[U], t: unifloat) -> value[float]: ...
 @overload
-def lerp(v1: U | value[U], v2: U | value[U], t: value[float]) -> value[float]: ...
+def lerp(v1: uni[U], v2: uni[U], t: value[float]) -> value[float]: ...
 @overload
 def lerp(v1: U, v2: U, t: float) -> float: ...
 @overload
@@ -149,7 +149,7 @@ def _interp_number(x: float, xp: list[float], fp: list[float], method: str) -> f
 
 
 @overload
-def interp(x: float | int, xp: ArrayLike1D, fp: ArrayLike1D, method: str = 'linear') -> 'value[float] | float': ...
+def interp(x: float | int, xp: ArrayLike1D, fp: ArrayLike1D, method: str = 'linear') -> 'unifloat': ...
 @overload
 def interp(x: value[Any], xp: ArrayLike1D, fp: ArrayLike1D, method: str = 'linear') -> value[float]: ...
 @overload
@@ -228,7 +228,7 @@ def interp(x: Any, xp: ArrayLike1D, fp: ArrayLike1D, method: str = 'linear') -> 
         arr = None if x._is_constant() else x._get_array()
         if arr is not None:
             return type(x)._from_array(evaluate(arr))
-        results: list[value[float] | float] = [evaluate(v) for v in x.values]
+        results: list[unifloat] = [evaluate(v) for v in x.values]
         return vector(results) if isinstance(x, vector) else tensor(results, x.shape)
     if not isinstance(x, value | int | float):
         raise TypeError(f"Can not interpolate at {type(x).__name__}")

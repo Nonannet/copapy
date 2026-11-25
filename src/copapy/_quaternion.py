@@ -196,7 +196,7 @@ class quaternion(ArrayType[float]):
         rotated_q = self @ q_vec @ self.inverse()
         return vector(rotated_q.values[1:])
 
-    def map(self, func: Callable[[Any], value[float] | float]) -> 'quaternion':
+    def map(self, func: Callable[[Any], unifloat]) -> 'quaternion':
         """Applies a function to each element of the quaternion and returns a new quaternion.
 
         Arguments:
@@ -207,7 +207,7 @@ class quaternion(ArrayType[float]):
         """
         return quaternion(func(x) for x in self.values)
 
-    def __iter__(self) -> Iterator[value[float] | float]:
+    def __iter__(self) -> Iterator[unifloat]:
         return iter(self.values)
 
     def __neg__(self) -> 'quaternion':
@@ -223,10 +223,10 @@ class quaternion(ArrayType[float]):
         return len(self.values)
 
     @overload
-    def __getitem__(self, index: int) -> value[float] | float: ...
+    def __getitem__(self, index: int) -> unifloat: ...
     @overload
     def __getitem__(self, index: slice) -> 'vector[float]': ...
-    def __getitem__(self, index: int | slice) -> 'vector[float] | value[float] | float':
+    def __getitem__(self, index: int | slice) -> 'vector[float] | unifloat':
         if isinstance(index, slice):
             return vector(self.values[index])
         return self.values[index]

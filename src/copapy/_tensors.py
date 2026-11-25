@@ -1,19 +1,18 @@
 from . import value
 import copapy as cp
-from ._arrays import array, ArrayType
+from ._arrays import array, ArrayType, IndexLike, NestedSequence
 from ._vectors import vector, VecFloatLike, VecIntLike, VecNumLike
 from ._mixed import mixed_sum
-from typing import TypeVar, Any, overload, TypeAlias, Callable, Iterator, Sequence, Iterable, Literal, TypeGuard
-from ._helper_types import TNum
+from typing import Any, overload, TypeAlias, Callable, Iterator, Sequence, Iterable, Literal, TypeGuard
+from ._helper_types import TNum, BinOp, U
+from ._basic_types import uni, unifloat, uniint, AnyNumLike
 
-TensorNumLike: TypeAlias = 'tensor[Any] | vector[Any] | value[Any] | int | float | bool'
-TensorIntLike: TypeAlias = 'tensor[int] | vector[int] | value[int] | int | bool'
-TensorFloatLike: TypeAlias = 'tensor[float] | vector[float] | value[float] | float'
-TensorSequence: TypeAlias = 'Sequence[TNum | value[TNum]] | Sequence[Sequence[TNum | value[TNum]]] | Sequence[Sequence[Sequence[TNum | value[TNum]]]]'
-U = TypeVar("U", int, float)
+TensorNumLike: TypeAlias = 'tensor[Any] | VecNumLike'
+TensorIntLike: TypeAlias = 'tensor[int] | VecIntLike'
+TensorFloatLike: TypeAlias = 'tensor[float] | VecFloatLike'
 
 
-def _static_keys(keys: 'Sequence[int | value[int] | slice]') -> 'TypeGuard[Sequence[int | slice]]':
+def _static_keys(keys: 'Sequence[IndexLike]') -> 'TypeGuard[Sequence[int | slice]]':
     """True if no index is a runtime value"""
     return not any(isinstance(k, value) for k in keys)
 
@@ -27,7 +26,7 @@ class tensor(ArrayType[TNum]):
 
     pack_threshold: int | None = 64
 
-    def __init__(self, values: 'TNum | value[TNum] | vector[TNum] | tensor[TNum] | array[TNum] | TensorSequence[TNum] | Iterable[TNum | value[TNum]]',
+    def __init__(self, values: 'uni[TNum] | vector[TNum] | tensor[TNum] | array[TNum] | NestedSequence[TNum] | Iterable[uni[TNum]]',
                  shape: Sequence[int] | None = None, packed: bool | None = None):
         """Create a tensor with given values.
 
@@ -79,7 +78,7 @@ class tensor(ArrayType[TNum]):
     @staticmethod
     def _infer_shape_and_flatten(values: Sequence[Any]) -> tuple[tuple[Any, ...], tuple[int, ...]]:
         """Infer the shape of a nested iterable and validate consistency."""
-        def get_shape(val: int | float | value[Any] | Sequence[Any]) -> list[int]:
+        def get_shape(val: AnyNumLike | Sequence[Any]) -> list[int]:
             if isinstance(val, int | float):
                 return []
             if isinstance(val, value):
@@ -143,7 +142,7 @@ class tensor(ArrayType[TNum]):
             raise TypeError("len() of a 0-d tensor")
         return self.shape[0]
 
-    def get_scalar(self: 'tensor[TNum]', *key: int) -> TNum | value[TNum]:
+    def get_scalar(self: 'tensor[TNum]', *key: int) -> uni[TNum]:
         """Get a single scalar value from the tensor given multi-dimensional indices.
 
         Arguments:
@@ -156,14 +155,14 @@ class tensor(ArrayType[TNum]):
         flat_idx = self._get_flat_index(key)
         return self.values[flat_idx]
 
-    def item(self: 'tensor[TNum]') -> TNum | value[TNum]:
+    def item(self: 'tensor[TNum]') -> uni[TNum]:
         """The element of a tensor with one element, e.g. the scalar of the
         0-d result of 1D @ 1D."""
         if self.size() != 1:
             raise ValueError(f"item() requires a tensor with one element, not shape {self.shape}")
         return self.values[0]
 
-    def __getitem__(self, key: 'int | value[int] | slice | Sequence[int | value[int] | slice]') -> 'tensor[TNum]':
+    def __getitem__(self, key: 'IndexLike | Sequence[IndexLike]') -> 'tensor[TNum]':
         """Get a sub-tensor or element.
 
         Arguments:
@@ -255,7 +254,7 @@ class tensor(ArrayType[TNum]):
             ranges.append(range(self.shape[i]))
 
         # Collect elements matching the ranges
-        selected_values: list[TNum | value[TNum]] = []
+        selected_values: list[uni[TNum]] = []
         new_shape: list[int] = []
 
         # Calculate new shape (only include dimensions that weren't single integers)
@@ -428,7 +427,7 @@ class tensor(ArrayType[TNum]):
         """Element-wise inequality."""
         return self._elementwise(other, lambda a, b: a != b, 'ne')
 
-    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+    def _elementwise(self, other: Any, op: BinOp, array_op: str,
                      reverse: bool = False) -> 'tensor[Any]':
         ret: tensor[Any] = super()._elementwise(other, op, array_op, reverse)
         return ret
@@ -440,7 +439,7 @@ class tensor(ArrayType[TNum]):
             return tensor(other)
         return other
 
-    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'tensor[Any]':
+    def _map_elements(self, other: Any, op: BinOp) -> 'tensor[Any]':
         """Element-wise operation with broadcasting support"""
         if isinstance(other, tensor):
             self_shape = self.shape
@@ -538,7 +537,7 @@ class tensor(ArrayType[TNum]):
         # Create list of indices to select (repeat the single index)
         new_shape = list(self.shape)
         new_shape[axis] = repetitions
-        new_values: list[TNum | value[TNum]] = []
+        new_values: list[uni[TNum]] = []
 
         # Iterate through all positions in the new tensor
         def iterate_and_repeat(current_indices: list[int], depth: int) -> None:
@@ -603,11 +602,11 @@ class tensor(ArrayType[TNum]):
         return tensor(self.values, new_shape, packed=self._packed)
 
     @overload
-    def trace(self: 'tensor[TNum]') -> TNum | value[TNum]: ...
+    def trace(self: 'tensor[TNum]') -> uni[TNum]: ...
     @overload
-    def trace(self: 'tensor[int]') -> int | value[int]: ...
+    def trace(self: 'tensor[int]') -> uniint: ...
     @overload
-    def trace(self: 'tensor[float]') -> float | value[float]: ...
+    def trace(self: 'tensor[float]') -> unifloat: ...
     def trace(self) -> Any:
         """Calculate the trace (sum of diagonal elements).
 
@@ -664,7 +663,7 @@ class tensor(ArrayType[TNum]):
         """
         return self.reshape(-1)
 
-    def _matmul(self, other: 'tensor[Any] | vector[Any]') -> 'int | float | value[Any] | tensor[Any]':
+    def _matmul(self, other: 'RealTensorLike') -> 'AnyNumLike | tensor[Any]':
         if self.ndim < 1 or other.ndim < 1:
             raise ValueError("matmul requires tensors with at least 1 dimension")
 
@@ -685,7 +684,7 @@ class tensor(ArrayType[TNum]):
         if self.ndim == 1 and other.ndim == 1:
             if self.shape[0] != other.shape[0]:
                 raise ValueError(f"Shape mismatch: ({self.shape[0]},) @ ({other.shape[0]},)")
-            result: int | float | value[Any] = mixed_sum(a * b for a, b in zip(self.values, other.values))
+            result: AnyNumLike = mixed_sum(a * b for a, b in zip(self.values, other.values))
             return result
 
         # For 2D x 2D: standard matrix multiplication
@@ -737,7 +736,7 @@ class tensor(ArrayType[TNum]):
     def __matmul__(self, other: 'tensor[float]') -> 'tensor[float]': ...
     @overload
     def __matmul__(self: 'tensor[float]', other: 'tensor[int] | tensor[float]') -> 'tensor[float]': ...
-    def __matmul__(self, other: 'tensor[Any] | vector[Any]') -> Any:
+    def __matmul__(self, other: 'RealTensorLike') -> Any:
         """Matrix multiplication. With a vector as other,
         the tensor must be 2D and the result is a vector.
 
@@ -762,13 +761,13 @@ class tensor(ArrayType[TNum]):
         return ret if isinstance(ret, tensor) else tensor(ret)
 
     @overload
-    def sum(self, axis: None = None, keepdims: Literal[False] = False) -> TNum | value[TNum]: ...
+    def sum(self, axis: None = None, keepdims: Literal[False] = False) -> uni[TNum]: ...
     @overload
     def sum(self, axis: None = None, *, keepdims: Literal[True]) -> 'tensor[TNum]': ...
     @overload
     def sum(self, axis: int | Sequence[int], keepdims: bool = False) -> 'tensor[TNum]': ...
     @overload
-    def sum(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> 'TNum | value[TNum] | tensor[TNum]': ...
+    def sum(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> 'uni[TNum] | tensor[TNum]': ...
     def sum(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> Any:
         """Sum all or along specified axis/axes. The type of the result does
         not depend on the shape: a scalar for axis None without keepdims, else
@@ -827,7 +826,7 @@ class tensor(ArrayType[TNum]):
         for dim in new_shape:
             new_size *= dim
 
-        new_values: list[TNum | value[TNum]] = [self.values[0]] * new_size
+        new_values: list[uni[TNum]] = [self.values[0]] * new_size
         new_v_mask: list[bool] = [False] * new_size
 
         for old_idx in range(len(self.values)):
@@ -862,13 +861,13 @@ class tensor(ArrayType[TNum]):
         return tensor(new_values, tuple(new_shape))
 
     @overload
-    def mean(self, axis: None = None, keepdims: Literal[False] = False) -> float | value[float]: ...
+    def mean(self, axis: None = None, keepdims: Literal[False] = False) -> unifloat: ...
     @overload
     def mean(self, axis: None = None, *, keepdims: Literal[True]) -> 'tensor[float]': ...
     @overload
     def mean(self, axis: int | Sequence[int], keepdims: bool = False) -> 'tensor[float]': ...
     @overload
-    def mean(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> 'float | value[float] | tensor[float]': ...
+    def mean(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> 'unifloat | tensor[float]': ...
     def mean(self, axis: int | Sequence[int] | None = None, keepdims: bool = False) -> Any:
         """Calculate mean of all elements or along specified axis/axes.
 
@@ -884,7 +883,7 @@ class tensor(ArrayType[TNum]):
         count = self.size() // (total.size() if isinstance(total, tensor) else 1)
         return total / count
 
-    def map(self, func: Callable[[Any], value[U] | U]) -> 'tensor[U]':
+    def map(self, func: Callable[[Any], uni[U]]) -> 'tensor[U]':
         """Apply a function to each element.
 
         Arguments:
@@ -902,6 +901,10 @@ class tensor(ArrayType[TNum]):
         return self.transpose()
 
 
+RealTensorLike: TypeAlias = tensor[Any] | vector[Any]
+"""Tensor or vector of real numbers"""
+
+
 def _to_vector(t: tensor[TNum]) -> vector[TNum]:
     """1D tensor as vector, a packed tensor keeps its array"""
     assert t.ndim == 1, f"Can not convert a tensor of shape {t.shape} to a vector"
@@ -911,9 +914,9 @@ def _to_vector(t: tensor[TNum]) -> vector[TNum]:
 
 
 @overload
-def matmul(a: 'cp.cxtensor', b: 'cp.cxtensor | tensor[Any] | vector[Any]') -> 'cp.cxtensor': ...
+def matmul(a: 'cp.cxtensor', b: 'cp.cxtensor | RealTensorLike') -> 'cp.cxtensor': ...
 @overload
-def matmul(a: tensor[Any] | vector[Any], b: 'cp.cxtensor') -> 'cp.cxtensor': ...
+def matmul(a: RealTensorLike, b: 'cp.cxtensor') -> 'cp.cxtensor': ...
 @overload
 def matmul(a: tensor[int], b: vector[int]) -> vector[int]: ...
 @overload
@@ -927,9 +930,9 @@ def matmul(a: tensor[int], b: tensor[int]) -> tensor[int]: ...
 @overload
 def matmul(a: tensor[Any], b: tensor[Any]) -> tensor[float]: ...
 @overload
-def matmul(a: vector[int], b: vector[int]) -> int | value[int]: ...
+def matmul(a: vector[int], b: vector[int]) -> uniint: ...
 @overload
-def matmul(a: vector[Any], b: vector[Any]) -> float | value[float]: ...
+def matmul(a: vector[Any], b: vector[Any]) -> unifloat: ...
 @overload
 def matmul(a: array[int], b: array[int]) -> value[int] | array[int]: ...
 @overload
@@ -1046,7 +1049,7 @@ def concat(tensors: Sequence[tensor[U] | vector[U]], axis: int = 0) -> tensor[U]
     for s in first_shape[:axis]:
         outer_block *= s
 
-    new_values: list[value[U] | U] = []
+    new_values: list[uni[U]] = []
 
     for outer in range(outer_block):
         for t in tensor_list:
@@ -1157,7 +1160,7 @@ def identity(size: int) -> tensor[int]:
 def diagonal(vec: tensor[int] | vector[int]) -> tensor[int]: ...
 @overload
 def diagonal(vec: tensor[float] | vector[float]) -> tensor[float]: ...
-def diagonal(vec: tensor[Any] | vector[Any]) -> tensor[Any]:
+def diagonal(vec: RealTensorLike) -> tensor[Any]:
     """Create a diagonal tensor from a 1D tensor.
 
     Arguments:

@@ -1,13 +1,14 @@
 from typing import Any, Callable, Iterator, Sequence, TypeAlias, overload
 from ._basic_types import value, to_float, unifloat, NumLike, ComplexType
 from ._vectors import vector
-from ._tensors import tensor
+from ._tensors import tensor, RealTensorLike
 from ._arrays import array, _flatten
 from ._casts import to_float as _tensor_to_float
 from ._math import sqrt, abs as _abs, atan2, exp, cos, sin, log
+from ._helper_types import BinOp
 
 CxScalarLike: TypeAlias = 'cxvalue | complex | NumLike'
-CxTensorLike: TypeAlias = 'cxtensor | tensor[Any] | vector[Any] | CxScalarLike'
+CxTensorLike: TypeAlias = 'cxtensor | RealTensorLike | CxScalarLike'
 
 
 def _is_zero(x: Any) -> bool:
@@ -120,7 +121,7 @@ class cxvalue(ComplexType):
         return None
 
     @overload
-    def __add__(self, other: 'cxtensor | tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __add__(self, other: 'cxtensor | RealTensorLike') -> 'cxtensor': ...
     @overload
     def __add__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __add__(self, other: Any) -> Any:
@@ -134,7 +135,7 @@ class cxvalue(ComplexType):
         return self + other
 
     @overload
-    def __sub__(self, other: 'cxtensor | tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __sub__(self, other: 'cxtensor | RealTensorLike') -> 'cxtensor': ...
     @overload
     def __sub__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __sub__(self, other: Any) -> Any:
@@ -145,7 +146,7 @@ class cxvalue(ComplexType):
         return cxvalue(self.real - p[0], self.imag - p[1])
 
     @overload
-    def __rsub__(self, other: 'tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __rsub__(self, other: 'RealTensorLike') -> 'cxtensor': ...
     @overload
     def __rsub__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __rsub__(self, other: Any) -> Any:
@@ -156,7 +157,7 @@ class cxvalue(ComplexType):
         return cxvalue(_sub(p[0], self.real), _sub(p[1], self.imag))
 
     @overload
-    def __mul__(self, other: 'cxtensor | tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __mul__(self, other: 'cxtensor | RealTensorLike') -> 'cxtensor': ...
     @overload
     def __mul__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __mul__(self, other: Any) -> Any:
@@ -172,7 +173,7 @@ class cxvalue(ComplexType):
         return self * other
 
     @overload
-    def __truediv__(self, other: 'cxtensor | tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __truediv__(self, other: 'cxtensor | RealTensorLike') -> 'cxtensor': ...
     @overload
     def __truediv__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __truediv__(self, other: Any) -> Any:
@@ -183,7 +184,7 @@ class cxvalue(ComplexType):
         return _div_scalar(self.real, self.imag, *p)
 
     @overload
-    def __rtruediv__(self, other: 'tensor[Any] | vector[Any]') -> 'cxtensor': ...
+    def __rtruediv__(self, other: 'RealTensorLike') -> 'cxtensor': ...
     @overload
     def __rtruediv__(self, other: CxScalarLike) -> 'cxvalue': ...
     def __rtruediv__(self, other: Any) -> Any:
@@ -259,7 +260,7 @@ def _subt(a: Any, b: Any) -> Any:
     return -b if a is None else a - b
 
 
-def _mul(a: Any, b: Any, op: Callable[[Any, Any], Any]) -> Any:
+def _mul(a: Any, b: Any, op: BinOp) -> Any:
     return None if a is None or b is None else op(a, b)
 
 
@@ -534,7 +535,7 @@ class cxtensor(ComplexType):
         return cxtensor._from_parts(p[0] - self._re, _subt(p[1], self._im))
 
     @staticmethod
-    def _product(a: Any, b: Any, c: Any, d: Any, op: Callable[[Any, Any], Any]) -> 'cxtensor':
+    def _product(a: Any, b: Any, c: Any, d: Any, op: BinOp) -> 'cxtensor':
         """(a + bi) op (c + di) for a bilinear op (element-wise or matrix product)"""
         return cxtensor._from_parts(_subt(op(a, c), _mul(b, d, op)),
                                     _add(_mul(a, d, op), _mul(b, c, op)))
@@ -549,12 +550,12 @@ class cxtensor(ComplexType):
             return NotImplemented
         return self._product(p[0], p[1], self._re, self._im, lambda x, y: x * y)
 
-    def __matmul__(self, other: 'cxtensor | tensor[Any] | vector[Any] | Sequence[Any]') -> 'cxtensor':
+    def __matmul__(self, other: 'cxtensor | RealTensorLike | Sequence[Any]') -> 'cxtensor':
         if (p := _tensor_parts(other)) is None or not isinstance(p[0], tensor):
             return NotImplemented
         return self._product(self._re, self._im, p[0], p[1], lambda x, y: x @ y)
 
-    def __rmatmul__(self, other: 'tensor[Any] | vector[Any] | Sequence[Any]') -> 'cxtensor':
+    def __rmatmul__(self, other: 'RealTensorLike | Sequence[Any]') -> 'cxtensor':
         if (p := _tensor_parts(other)) is None or not isinstance(p[0], tensor):
             return NotImplemented
         return self._product(p[0], p[1], self._re, self._im, lambda x, y: x @ y)

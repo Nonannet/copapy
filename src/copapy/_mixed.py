@@ -1,23 +1,24 @@
 
 from . import value
-from typing import TypeVar, Iterable, Any, overload
+from typing import Iterable, Any, overload
+from ._basic_types import uni, unifloat, uniint, AnyNumLike
+from ._helper_types import U
 
-T = TypeVar("T", int, float)
 
 
 @overload
-def mixed_sum(scalars: Iterable[float | value[float]]) -> float | value[float]: ...
+def mixed_sum(scalars: Iterable[unifloat]) -> unifloat: ...
 @overload
-def mixed_sum(scalars: Iterable[int | value[int]]) -> int | value[int]: ...
+def mixed_sum(scalars: Iterable[uniint]) -> uniint: ...
 @overload
-def mixed_sum(scalars: Iterable[T | value[T]]) -> T | value[T]: ...
-def mixed_sum(scalars: Iterable[int | float | value[Any]]) -> Any:
+def mixed_sum(scalars: Iterable[uni[U]]) -> uni[U]: ...
+def mixed_sum(scalars: Iterable[AnyNumLike]) -> Any:
     sl = list(scalars)
     return sum(a for a in sl if not isinstance(a, value)) +\
            sum(a for a in sl if isinstance(a, value))
 
 
-def mixed_homogenize(scalars: Iterable[T | value[T]]) -> Iterable[T] | Iterable[value[T]]:
+def mixed_homogenize(scalars: Iterable[uni[U]]) -> Iterable[U] | Iterable[value[U]]:
     """Convert all scalars to either python numbers if there are no value types,
     or to value types if there is at least one value type.
 

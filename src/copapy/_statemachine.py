@@ -153,7 +153,7 @@ def _afters(c: 'NumLike | Condition') -> 'list[after]':
     return found
 
 
-def _evaluate(c: 'NumLike | Condition', expired: 'dict[after, value[int]]') -> 'value[int] | int':
+def _evaluate(c: 'NumLike | Condition', expired: 'dict[after, value[int]]') -> 'uniint':
     """c as boolean with the given results of its after conditions"""
     if isinstance(c, after):
         return expired[c]
@@ -290,10 +290,10 @@ class StateMachine:
                             '; '.join(([f"no condition for {', '.join(missing)}"] if missing else []) +
                                       ([f"no transition {', '.join(unknown)}"] if unknown else [])))
         self.dt = dt
-        self._active: list[value[int] | int] = []
+        self._active: list[uniint] = []
         self._time_in: dict[int, value[float]] = {}  # By the number of the state
         # Condition and limit of the runs count of each after of each transition
-        timers: dict[tuple[Transition, after], tuple[value[int] | int, unifloat]] = {}
+        timers: dict[tuple[Transition, after], tuple[uniint, unifloat]] = {}
         for t in self.transitions:
             for a in _afters(conditions[t.name]):
                 timers[t, a] = (truth(a.condition), runs_limit(a.seconds, a.dt if a.dt is not None else dt))
@@ -305,7 +305,7 @@ class StateMachine:
                 expired = {a: cond & (counts[tt, a] + 1 > limit)
                            for (tt, a), (cond, limit) in timers.items() if tt is t}
                 self._active.append(_evaluate(conditions[t.name], expired) & self._source(state, t))
-            new_state: value[int] | int = state
+            new_state: uniint = state
             for t, fires in reversed(list(zip(self.transitions, self._active))):
                 new_state = iif(fires, int(t.target), new_state)
             new_state = value(new_state) if isinstance(new_state, int) else new_state

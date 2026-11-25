@@ -1,15 +1,14 @@
 from . import value
 from ._mixed import mixed_sum
-from typing import Sequence, TypeVar, Iterable, Any, overload, TypeAlias, Callable, Iterator
+from typing import Sequence, Iterable, Any, overload, TypeAlias, Callable, Iterator
 import copapy as cp
-from ._helper_types import TNum
-from ._arrays import ArrayType, array
+from ._helper_types import TNum, BinOp, U
+from ._arrays import ArrayType, array, IndexLike
+from ._basic_types import NumLike, uni, unifloat, uniint, AnyNumLike
 
-#VecNumLike: TypeAlias = 'vector[int] | vector[float] | value[int] | value[float] | int | float | bool'
-VecNumLike: TypeAlias = 'vector[Any] | value[Any] | int | float | bool'
-VecIntLike: TypeAlias = 'vector[int] | value[int] | int'
-VecFloatLike: TypeAlias = 'vector[float] | value[float] | float'
-U = TypeVar("U", int, float)
+VecNumLike: TypeAlias = 'vector[Any] | AnyNumLike'
+VecIntLike: TypeAlias = 'vector[int] | uniint'
+VecFloatLike: TypeAlias = 'vector[float] | unifloat'
 
 epsilon = 1e-20
 
@@ -21,7 +20,7 @@ class vector(ArrayType[TNum]):
 
     pack_threshold: int | None = 64
 
-    def __init__(self, values: 'Iterable[TNum | value[TNum]] | array[TNum]', packed: bool | None = None):
+    def __init__(self, values: 'Iterable[uni[TNum]] | array[TNum]', packed: bool | None = None):
         """Create a vector with given values.
 
         Arguments:
@@ -46,12 +45,12 @@ class vector(ArrayType[TNum]):
         return len(self.values)
 
     @overload
-    def __getitem__(self, index: int) -> value[TNum] | TNum: ...
+    def __getitem__(self, index: int) -> uni[TNum]: ...
     @overload
     def __getitem__(self, index: value[int]) -> value[TNum]: ...
     @overload
     def __getitem__(self, index: slice) -> 'vector[TNum]': ...
-    def __getitem__(self, index: int | value[int] | slice) -> 'vector[TNum] | value[TNum] | TNum':
+    def __getitem__(self, index: IndexLike) -> 'vector[TNum] | uni[TNum]':
         """Element by an int or a copapy value (computed at runtime, clamped to
         the valid range, negative counted from the end) or a sub-vector by a slice"""
         if isinstance(index, value):
@@ -65,10 +64,10 @@ class vector(ArrayType[TNum]):
             return vector(self.values[index])
         return self.values[index]
 
-    def __iter__(self) -> Iterator[value[TNum] | TNum]:
+    def __iter__(self) -> Iterator[uni[TNum]]:
         return iter(self.values)
 
-    def get_scalar(self, index: int) -> TNum | value[TNum]:
+    def get_scalar(self, index: int) -> uni[TNum]:
         """Get a single scalar value from the vector.
 
         Arguments:
@@ -91,9 +90,9 @@ class vector(ArrayType[TNum]):
         return self._elementwise(other, lambda a, b: a + b, 'add')
 
     @overload
-    def __radd__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
+    def __radd__(self: 'vector[int]', other: uniint) -> 'vector[int]': ...
     @overload
-    def __radd__(self, other: value[float] | float) -> 'vector[float]': ...
+    def __radd__(self, other: unifloat) -> 'vector[float]': ...
     @overload
     def __radd__(self: 'vector[float]', other: VecNumLike) -> 'vector[float]': ...
     @overload
@@ -113,9 +112,9 @@ class vector(ArrayType[TNum]):
         return self._elementwise(other, lambda a, b: a - b, 'sub')
 
     @overload
-    def __rsub__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
+    def __rsub__(self: 'vector[int]', other: uniint) -> 'vector[int]': ...
     @overload
-    def __rsub__(self, other: value[float] | float) -> 'vector[float]': ...
+    def __rsub__(self, other: unifloat) -> 'vector[float]': ...
     @overload
     def __rsub__(self: 'vector[float]', other: VecNumLike) -> 'vector[float]': ...
     @overload
@@ -135,9 +134,9 @@ class vector(ArrayType[TNum]):
         return self._elementwise(other, lambda a, b: a * b, 'mul')
 
     @overload
-    def __rmul__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
+    def __rmul__(self: 'vector[int]', other: uniint) -> 'vector[int]': ...
     @overload
-    def __rmul__(self, other: value[float] | float) -> 'vector[float]': ...
+    def __rmul__(self, other: unifloat) -> 'vector[float]': ...
     @overload
     def __rmul__(self: 'vector[float]', other: VecNumLike) -> 'vector[float]': ...
     @overload
@@ -157,9 +156,9 @@ class vector(ArrayType[TNum]):
         return self._elementwise(other, lambda a, b: a ** b, 'pow')
 
     @overload
-    def __rpow__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
+    def __rpow__(self: 'vector[int]', other: uniint) -> 'vector[int]': ...
     @overload
-    def __rpow__(self, other: value[float] | float) -> 'vector[float]': ...
+    def __rpow__(self, other: unifloat) -> 'vector[float]': ...
     @overload
     def __rpow__(self: 'vector[float]', other: VecNumLike) -> 'vector[float]': ...
     @overload
@@ -174,13 +173,13 @@ class vector(ArrayType[TNum]):
         return self._elementwise(other, lambda a, b: b / a, 'div', reverse=True)
 
     @overload
-    def dot(self: 'vector[int]', other: 'vector[int]') -> int | value[int]: ...
+    def dot(self: 'vector[int]', other: 'vector[int]') -> uniint: ...
     @overload
-    def dot(self, other: 'vector[float]') -> float | value[float]: ...
+    def dot(self, other: 'vector[float]') -> unifloat: ...
     @overload
-    def dot(self: 'vector[float]', other: 'vector[int] | vector[float]') -> float | value[float]: ...
+    def dot(self: 'vector[float]', other: 'vector[int] | vector[float]') -> unifloat: ...
     @overload
-    def dot(self, other: 'vector[int] | vector[float]') -> float | int | value[float] | value[int]: ...
+    def dot(self, other: 'vector[int] | vector[float]') -> NumLike: ...
     def dot(self, other: 'vector[int] | vector[float]') -> Any:
         """Calculate the dot product of this vector with another.
 
@@ -202,13 +201,13 @@ class vector(ArrayType[TNum]):
 
     # @ operator
     @overload
-    def __matmul__(self: 'vector[int]', other: 'vector[int]') -> int | value[int]: ...
+    def __matmul__(self: 'vector[int]', other: 'vector[int]') -> uniint: ...
     @overload
-    def __matmul__(self, other: 'vector[float]') -> float | value[float]: ...
+    def __matmul__(self, other: 'vector[float]') -> unifloat: ...
     @overload
-    def __matmul__(self: 'vector[float]', other: 'vector[int] | vector[float]') -> float | value[float]: ...
+    def __matmul__(self: 'vector[float]', other: 'vector[int] | vector[float]') -> unifloat: ...
     @overload
-    def __matmul__(self, other: 'vector[int] | vector[float]') -> float | int | value[float] | value[int]: ...
+    def __matmul__(self, other: 'vector[int] | vector[float]') -> NumLike: ...
     @overload
     def __matmul__(self: 'vector[int]', other: 'cp.tensor[int]') -> 'vector[int]': ...
     @overload
@@ -264,9 +263,9 @@ class vector(ArrayType[TNum]):
 
 
     @overload
-    def sum(self: 'vector[int]') -> int | value[int]: ...
+    def sum(self: 'vector[int]') -> uniint: ...
     @overload
-    def sum(self: 'vector[float]') -> float | value[float]: ...
+    def sum(self: 'vector[float]') -> unifloat: ...
     def sum(self) -> Any:
         """Sum of all vector elements.
 
@@ -278,7 +277,7 @@ class vector(ArrayType[TNum]):
             return arr.sum()
         return mixed_sum(self.values)
 
-    def magnitude(self) -> 'float | value[float]':
+    def magnitude(self) -> 'unifloat':
         """Magnitude (length) of the vector.
 
         Returns:
@@ -295,7 +294,7 @@ class vector(ArrayType[TNum]):
         mag = self.magnitude() + epsilon
         return self / mag
 
-    def map(self, func: Callable[[Any], value[U] | U]) -> 'vector[U]':
+    def map(self, func: Callable[[Any], uni[U]]) -> 'vector[U]':
         """Applies a function to each element of the vector and returns a new vector.
 
         Arguments:
@@ -306,7 +305,7 @@ class vector(ArrayType[TNum]):
         """
         return vector(func(x) for x in self.values)
 
-    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+    def _elementwise(self, other: Any, op: BinOp, array_op: str,
                      reverse: bool = False) -> 'vector[Any]':
         ret: vector[Any] = super()._elementwise(other, op, array_op, reverse)
         return ret
@@ -318,7 +317,7 @@ class vector(ArrayType[TNum]):
             return vector(other)
         return other
 
-    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'vector[Any]':
+    def _map_elements(self, other: Any, op: BinOp) -> 'vector[Any]':
         if isinstance(other, vector):
             assert len(self.values) == len(other.values)
             return vector(op(a, b) for a, b in zip(self.values, other.values))
@@ -338,7 +337,7 @@ def cross(v1: vector[float], v2: vector[float]) -> vector[float]:
     return v1.cross(v2)
 
 
-def dot(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
+def dot(v1: vector[float], v2: vector[float]) -> 'unifloat':
     """Calculate the dot product of two vectors.
 
     Arguments:
@@ -351,7 +350,7 @@ def dot(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
     return v1.dot(v2)
 
 
-def distance(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
+def distance(v1: vector[float], v2: vector[float]) -> 'unifloat':
     """Calculate the Euclidean distance between two vectors.
 
     Arguments:
@@ -365,7 +364,7 @@ def distance(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
     return diff.magnitude()
 
 
-def scalar_projection(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
+def scalar_projection(v1: vector[float], v2: vector[float]) -> 'unifloat':
     """Calculate the scalar projection of v1 onto v2.
 
     Arguments:
@@ -396,7 +395,7 @@ def vector_projection(v1: vector[float], v2: vector[float]) -> vector[float]:
     return v2 * scalar_proj
 
 
-def angle_between(v1: vector[float], v2: vector[float]) -> 'float | value[float]':
+def angle_between(v1: vector[float], v2: vector[float]) -> 'unifloat':
     """Calculate the angle in radians between two vectors.
 
     Arguments:
@@ -413,7 +412,7 @@ def angle_between(v1: vector[float], v2: vector[float]) -> 'float | value[float]
     return cp.acos(cos_angle)
 
 
-def rotate_vector(v: vector[float], axis: vector[float], angle: 'float | value[float]') -> vector[float]:
+def rotate_vector(v: vector[float], axis: vector[float], angle: 'unifloat') -> vector[float]:
     """Rotate vector v around a given axis by a specified angle using Rodrigues' rotation formula.
 
     Arguments:

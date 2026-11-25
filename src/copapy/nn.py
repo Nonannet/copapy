@@ -1,15 +1,16 @@
 from . import vector
 from . import tensor
 from . import value
-from typing import TypeVar, Any, Sequence, overload
+from typing import Any, Sequence, overload
 import copapy as cp
 from ._arrays import array, ArrayType, ArrayLike, _add_array_op, _size
-from ._basic_types import ArrayNet
+from ._basic_types import ArrayNet, uni
+from ._tensors import RealTensorLike
+from ._helper_types import U
 
 __all__ = ["relu", "sigmoid", "softmax", "linear", "conv1d", "conv2d",
            "max_pool1d", "max_pool2d", "avg_pool1d", "avg_pool2d", "global_avg_pool2d"]
 
-U = TypeVar("U", int, float)
 
 
 @overload
@@ -22,7 +23,7 @@ def relu(x: vector[U]) -> vector[U]: ...
 def relu(x: tensor[U]) -> tensor[U]: ...
 @overload
 def relu(x: array[U]) -> array[U]: ...
-def relu(x: U | value[U] | array[U] | vector[U] | tensor[U]) -> Any:
+def relu(x: uni[U] | array[U] | vector[U] | tensor[U]) -> Any:
     """Returns x for x > 0 and otherwise 0."""
     if isinstance(x, array):
         return x._binary_op('max', 0)
@@ -55,7 +56,7 @@ def softmax(x: array[Any]) -> array[float]: ...
 def softmax(x: tensor[Any]) -> tensor[float]: ...
 @overload
 def softmax(x: vector[Any]) -> vector[float]: ...
-def softmax(x: array[Any] | tensor[Any] | vector[Any]) -> Any:
+def softmax(x: array[Any] | RealTensorLike) -> Any:
     """Softmax function: maps the elements to the range (0, 1) with a sum of 1,
     larger elements get a larger share (probabilities of a classification).
 
@@ -129,7 +130,7 @@ def linear(x: array[Any], weight: ArrayLike, bias: ArrayLike | None = None) -> a
 def linear(x: tensor[Any], weight: ArrayLike, bias: ArrayLike | None = None) -> tensor[float]: ...
 @overload
 def linear(x: vector[Any], weight: ArrayLike, bias: ArrayLike | None = None) -> vector[float]: ...
-def linear(x: array[Any] | tensor[Any] | vector[Any], weight: ArrayLike, bias: ArrayLike | None = None) -> Any:
+def linear(x: array[Any] | RealTensorLike, weight: ArrayLike, bias: ArrayLike | None = None) -> Any:
     """Fully connected layer: weight @ x + bias
 
     Arguments:
