@@ -797,6 +797,37 @@ class ArrayType(Generic[TNum]):
     def map(self, func: Callable[[TNum | value[TNum]], Any]) -> 'ArrayType[Any]':
         return self
 
+    def size(self) -> int:
+        """Count number of elements over all dimensions.
+
+        Returns:
+            Total number of elements.
+        """
+        return _size(self.shape)
+
+    def homogenize(self: TArrayType) -> TArrayType:
+        """Convert all elements to Copapy values if any element is a Copapy value.
+
+        Returns:
+            Instance with all elements converted to Copapy values, or self
+            if no element is a Copapy value.
+        """
+        if not any(isinstance(v, value) for v in self.values):
+            return self
+        return self._like(v if isinstance(v, value) else value(v) for v in self.values)
+
+    def __neg__(self: TArrayType) -> TArrayType:
+        arr = None if self._is_constant() else self._get_array()
+        if arr is not None:
+            return type(self)._from_array(-arr)
+        return self._like(-v for v in self.values)
+
+    def _like(self: TArrayType, values: Iterable[Any]) -> TArrayType:
+        """New instance of the same class and shape with the given flat elements"""
+        ret = type(self).__new__(type(self))
+        ret._set_elements(values, self.shape)
+        return ret
+
     def __bool__(self) -> bool:
         raise TypeError(f"The truth value of a {type(self).__name__} is ambiguous, "
                         "compare the .values or the elements instead")
@@ -877,6 +908,40 @@ class ArrayType(Generic[TNum]):
            ((op in ('add', 'sub') and other == 0) or (op == 'mul' and other == 1)):
             return self
         return type(self)._from_array(_op_result(a._binary_op(op, other, reverse), op))
+
+    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+                     reverse: bool = False) -> Any:
+        """Element-wise operation with an instance, a sequence or a scalar,
+        by array stencils if applicable.
+
+        Arguments:
+            other: Second operand
+            op: Element-wise operation, called with an element of self as
+                first and an element of other as second argument
+            array_op: Name of the equivalent array stencil operation
+            reverse: The array operation computes other (op) self
+
+        Returns:
+            The result, NotImplemented if the type of other implements
+            the reflected operation
+        """
+        operand = self._elementwise_operand(other)
+        if operand is NotImplemented:
+            return NotImplemented
+        ret = self._try_array_op(operand, array_op, reverse)
+        if ret is not None:
+            return ret
+        return self._map_elements(operand, op)
+
+    def _elementwise_operand(self, other: Any) -> Any:
+        """Second operand of _elementwise converted for _map_elements,
+        NotImplemented if the type of other implements the reflected operation"""
+        return NotImplemented
+
+    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'ArrayType[Any]':
+        """Element-wise operation without array stencils, other is
+        converted by _elementwise_operand"""
+        raise NotImplementedError(f"Element-wise operations are not supported for {type(self).__name__}")
 
 
 def _op_result(arr: array[Any], op: str) -> array[Any]:

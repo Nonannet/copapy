@@ -299,14 +299,6 @@ class tensor(ArrayType[TNum]):
         for i in range(self.shape[0]):
             yield self[i]
 
-    def __neg__(self) -> 'tensor[TNum]':
-        """Negate all elements."""
-        arr = None if self._is_constant() else self._get_array()
-        if arr is not None:
-            return tensor._from_array(-arr)
-        negated_values: tuple[Any, ...] = tuple(-v for v in self.values)
-        return tensor(negated_values, self.shape)
-
     @overload
     def __add__(self: 'tensor[int]', other: TensorIntLike) -> 'tensor[int]': ...
     @overload
@@ -317,7 +309,7 @@ class tensor(ArrayType[TNum]):
     def __add__(self, other: TensorNumLike) -> 'tensor[Any]': ...
     def __add__(self, other: TensorNumLike) -> Any:
         """Element-wise addition."""
-        return self._binary_op(other, lambda a, b: a + b, 'add')
+        return self._elementwise(other, lambda a, b: a + b, 'add')
 
     @overload
     def __radd__(self: 'tensor[int]', other: VecIntLike) -> 'tensor[int]': ...
@@ -340,7 +332,7 @@ class tensor(ArrayType[TNum]):
     def __sub__(self, other: TensorNumLike) -> 'tensor[Any]': ...
     def __sub__(self, other: TensorNumLike) -> Any:
         """Element-wise subtraction."""
-        return self._binary_op(other, lambda a, b: a - b, 'sub')
+        return self._elementwise(other, lambda a, b: a - b, 'sub')
 
     @overload
     def __rsub__(self: 'tensor[int]', other: VecIntLike) -> 'tensor[int]': ...
@@ -351,7 +343,7 @@ class tensor(ArrayType[TNum]):
     @overload
     def __rsub__(self, other: VecNumLike) -> 'tensor[Any]': ...
     def __rsub__(self, other: TensorNumLike) -> Any:
-        return self._binary_op(other, lambda a, b: b - a, 'sub', reverse=True)
+        return self._elementwise(other, lambda a, b: b - a, 'sub', reverse=True)
 
     @overload
     def __mul__(self: 'tensor[int]', other: TensorIntLike) -> 'tensor[int]': ...
@@ -363,7 +355,7 @@ class tensor(ArrayType[TNum]):
     def __mul__(self, other: TensorNumLike) -> 'tensor[Any]': ...
     def __mul__(self, other: TensorNumLike) -> Any:
         """Element-wise multiplication."""
-        return self._binary_op(other, lambda a, b: a * b, 'mul')
+        return self._elementwise(other, lambda a, b: a * b, 'mul')
 
     @overload
     def __rmul__(self: 'tensor[int]', other: VecIntLike) -> 'tensor[int]': ...
@@ -378,11 +370,11 @@ class tensor(ArrayType[TNum]):
 
     def __truediv__(self, other: TensorNumLike) -> 'tensor[float]':
         """Element-wise division."""
-        return self._binary_op(other, lambda a, b: a / b, 'div')
+        return self._elementwise(other, lambda a, b: a / b, 'div')
 
     def __rtruediv__(self, other: TensorNumLike) -> 'tensor[float]':
         """Element-wise right division."""
-        return self._binary_op(other, lambda a, b: b / a, 'div', reverse=True)
+        return self._elementwise(other, lambda a, b: b / a, 'div', reverse=True)
 
     @overload
     def __pow__(self: 'tensor[int]', other: TensorIntLike) -> 'tensor[int]': ...
@@ -399,7 +391,7 @@ class tensor(ArrayType[TNum]):
             for _ in range(other - 1):
                 ret = ret * self
             return ret
-        return self._binary_op(other, lambda a, b: a ** b, 'pow')
+        return self._elementwise(other, lambda a, b: a ** b, 'pow')
 
     @overload
     def __rpow__(self: 'tensor[int]', other: VecIntLike) -> 'tensor[int]': ...
@@ -410,58 +402,47 @@ class tensor(ArrayType[TNum]):
     @overload
     def __rpow__(self, other: VecNumLike) -> 'tensor[Any]': ...
     def __rpow__(self, other: TensorNumLike) -> Any:
-        return self._binary_op(other, lambda a, b: b ** a, 'pow', reverse=True)
+        return self._elementwise(other, lambda a, b: b ** a, 'pow', reverse=True)
 
     def __gt__(self, other: TensorNumLike) -> 'tensor[int]':
         """Element-wise greater than."""
-        return self._binary_op(other, lambda a, b: a > b, 'gt')
+        return self._elementwise(other, lambda a, b: a > b, 'gt')
 
     def __lt__(self, other: TensorNumLike) -> 'tensor[int]':
         """Element-wise less than."""
-        return self._binary_op(other, lambda a, b: a < b, 'gt', reverse=True)
+        return self._elementwise(other, lambda a, b: a < b, 'gt', reverse=True)
 
     def __ge__(self, other: TensorNumLike) -> 'tensor[int]':
         """Element-wise greater than or equal."""
-        return self._binary_op(other, lambda a, b: a >= b, 'ge')
+        return self._elementwise(other, lambda a, b: a >= b, 'ge')
 
     def __le__(self, other: TensorNumLike) -> 'tensor[int]':
         """Element-wise less than or equal."""
-        return self._binary_op(other, lambda a, b: a <= b, 'ge', reverse=True)
+        return self._elementwise(other, lambda a, b: a <= b, 'ge', reverse=True)
 
     def __eq__(self, other: TensorNumLike) -> 'tensor[int]':  # type: ignore
         """Element-wise equality."""
-        return self._binary_op(other, lambda a, b: a == b, 'eq')
+        return self._elementwise(other, lambda a, b: a == b, 'eq')
 
     def __ne__(self, other: TensorNumLike) -> 'tensor[int]':  # type: ignore
         """Element-wise inequality."""
-        return self._binary_op(other, lambda a, b: a != b, 'ne')
+        return self._elementwise(other, lambda a, b: a != b, 'ne')
 
-    def _binary_op(self, other: TensorNumLike, op: Callable[[Any, Any], Any],
-                   array_op: str | None = None, reverse: bool = False) -> 'tensor[Any]':
-        """Perform binary operation with broadcasting support.
+    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+                     reverse: bool = False) -> 'tensor[Any]':
+        ret: tensor[Any] = super()._elementwise(other, op, array_op, reverse)
+        return ret
 
-        Arguments:
-            other: Second operand.
-            op: Element-wise operation, called with an element of self as
-                first and an element of other as second argument.
-            array_op: Name of the equivalent array stencil operation (add, sub, mul, div, pow,
-                gt, ge, eq, ne)
-            reverse: The array operation computes other (op) self
-        """
+    def _elementwise_operand(self, other: Any) -> Any:
         if isinstance(other, cp.cxvalue | cp.cxtensor):
             return NotImplemented  # cxtensor and cxvalue implement the reflected operation
-        if array_op:
-            if isinstance(other, Sequence | vector):
-                other = tensor(other)
-            ret = self._try_array_op(other, array_op, reverse)
-            if ret is not None:
-                return ret
-
         if isinstance(other, Sequence | vector):
-            other_tensor: tensor[Any] = tensor(other)
-            return self._binary_op(other_tensor, op)
+            return tensor(other)
+        return other
 
-        elif isinstance(other, tensor):
+    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'tensor[Any]':
+        """Element-wise operation with broadcasting support"""
+        if isinstance(other, tensor):
             self_shape = self.shape
             other_shape = other.shape
 
@@ -682,17 +663,6 @@ class tensor(ArrayType[TNum]):
             A flattened 1D tensor.
         """
         return self.reshape(-1)
-
-    def size(self) -> int:
-        """Count number of elements over all dimensions.
-
-        Returns:
-            Total number of elements.
-        """
-        size = 1
-        for dim in self.shape:
-            size *= dim
-        return size
 
     def _matmul(self, other: 'tensor[Any] | vector[Any]') -> 'int | float | value[Any] | tensor[Any]':
         if self.ndim < 1 or other.ndim < 1:
@@ -925,17 +895,6 @@ class tensor(ArrayType[TNum]):
         """
         result_vals = tuple(func(v) for v in self.values)
         return tensor(result_vals, self.shape)
-
-    def homogenize(self) -> 'tensor[TNum]':
-        """Convert all elements to Copapy values if any element is a Copapy value.
-
-        Returns:
-            Tensor with all elements converted to Copapy values, or the input tensor if no value is a Copapy value.
-        """
-        if any(isinstance(val, value) for val in self.values):
-            homogenized: tuple[value[Any], ...] = tuple(value(val) if not isinstance(val, value) else val for val in self.values)
-            return tensor(homogenized, self.shape)
-        return self
 
     @property
     def T(self) -> 'tensor[TNum]':

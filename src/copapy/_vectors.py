@@ -1,5 +1,5 @@
 from . import value
-from ._mixed import mixed_sum, mixed_homogenize
+from ._mixed import mixed_sum
 from typing import Sequence, TypeVar, Iterable, Any, overload, TypeAlias, Callable, Iterator
 import copapy as cp
 from ._helper_types import TNum
@@ -65,12 +65,6 @@ class vector(ArrayType[TNum]):
             return vector(self.values[index])
         return self.values[index]
 
-    def __neg__(self) -> 'vector[TNum]':
-        arr = None if self._is_constant() else self._get_array()
-        if arr is not None:
-            return vector._from_array(-arr)
-        return vector(-a for a in self.values)
-
     def __iter__(self) -> Iterator[value[TNum] | TNum]:
         return iter(self.values)
 
@@ -94,15 +88,7 @@ class vector(ArrayType[TNum]):
     @overload
     def __add__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __add__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'add')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a + b for a, b in zip(self.values, other.values))
-        return vector(a + other for a in self.values)
+        return self._elementwise(other, lambda a, b: a + b, 'add')
 
     @overload
     def __radd__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
@@ -124,15 +110,7 @@ class vector(ArrayType[TNum]):
     @overload
     def __sub__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __sub__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'sub')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a - b for a, b in zip(self.values, other.values))
-        return vector(a - other for a in self.values)
+        return self._elementwise(other, lambda a, b: a - b, 'sub')
 
     @overload
     def __rsub__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
@@ -143,15 +121,7 @@ class vector(ArrayType[TNum]):
     @overload
     def __rsub__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __rsub__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'sub', reverse=True)
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(b - a for a, b in zip(self.values, other.values))
-        return vector(other - a for a in self.values)
+        return self._elementwise(other, lambda a, b: b - a, 'sub', reverse=True)
 
     @overload
     def __mul__(self: 'vector[int]', other: VecIntLike) -> 'vector[int]': ...
@@ -162,15 +132,7 @@ class vector(ArrayType[TNum]):
     @overload
     def __mul__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __mul__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'mul')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a * b for a, b in zip(self.values, other.values))
-        return vector(a * other for a in self.values)
+        return self._elementwise(other, lambda a, b: a * b, 'mul')
 
     @overload
     def __rmul__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
@@ -192,15 +154,7 @@ class vector(ArrayType[TNum]):
     @overload
     def __pow__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __pow__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'pow')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a ** b for a, b in zip(self.values, other.values))
-        return vector(a ** other for a in self.values)
+        return self._elementwise(other, lambda a, b: a ** b, 'pow')
 
     @overload
     def __rpow__(self: 'vector[int]', other: value[int] | int) -> 'vector[int]': ...
@@ -211,37 +165,13 @@ class vector(ArrayType[TNum]):
     @overload
     def __rpow__(self, other: VecNumLike) -> 'vector[Any]': ...
     def __rpow__(self, other: VecNumLike) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret = self._try_array_op(other, 'pow', reverse=True)
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(b ** a for a, b in zip(self.values, other.values))
-        return vector(other ** a for a in self.values)
+        return self._elementwise(other, lambda a, b: b ** a, 'pow', reverse=True)
 
     def __truediv__(self, other: VecNumLike) -> 'vector[float]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'div')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a / b for a, b in zip(self.values, other.values))
-        return vector(a / other for a in self.values)
+        return self._elementwise(other, lambda a, b: a / b, 'div')
 
     def __rtruediv__(self, other: VecNumLike) -> 'vector[float]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'div', reverse=True)
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(b / a for a, b in zip(self.values, other.values))
-        return vector(other / a for a in self.values)
+        return self._elementwise(other, lambda a, b: b / a, 'div', reverse=True)
 
     @overload
     def dot(self: 'vector[int]', other: 'vector[int]') -> int | value[int]: ...
@@ -315,70 +245,22 @@ class vector(ArrayType[TNum]):
         ])
 
     def __gt__(self, other: VecNumLike) -> 'vector[int]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'gt')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a > b for a, b in zip(self.values, other.values))
-        return vector(a > other for a in self.values)
+        return self._elementwise(other, lambda a, b: a > b, 'gt')
 
     def __lt__(self, other: VecNumLike) -> 'vector[int]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'gt', reverse=True)
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a < b for a, b in zip(self.values, other.values))
-        return vector(a < other for a in self.values)
+        return self._elementwise(other, lambda a, b: a < b, 'gt', reverse=True)
 
     def __ge__(self, other: VecNumLike) -> 'vector[int]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'ge')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a >= b for a, b in zip(self.values, other.values))
-        return vector(a >= other for a in self.values)
+        return self._elementwise(other, lambda a, b: a >= b, 'ge')
 
     def __le__(self, other: VecNumLike) -> 'vector[int]':
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'ge', reverse=True)
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a <= b for a, b in zip(self.values, other.values))
-        return vector(a <= other for a in self.values)
+        return self._elementwise(other, lambda a, b: a <= b, 'ge', reverse=True)
 
     def __eq__(self, other: VecNumLike | Sequence[int | float]) -> 'vector[int]':  # type: ignore
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = None if isinstance(other, Sequence) else self._try_array_op(other, 'eq')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector | Sequence):
-            assert len(self) == len(other)
-            return vector(a == b for a, b in zip(self.values, other))
-        return vector(a == other for a in self.values)
+        return self._elementwise(other, lambda a, b: a == b, 'eq')
 
     def __ne__(self, other: VecNumLike) -> 'vector[int]':  # type: ignore
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
-            return NotImplemented
-        ret: 'vector[Any] | None' = self._try_array_op(other, 'ne')
-        if ret is not None:
-            return ret
-        if isinstance(other, vector):
-            assert len(self.values) == len(other.values)
-            return vector(a != b for a, b in zip(self.values, other.values))
-        return vector(a != other for a in self.values)
+        return self._elementwise(other, lambda a, b: a != b, 'ne')
 
 
     @overload
@@ -413,17 +295,6 @@ class vector(ArrayType[TNum]):
         mag = self.magnitude() + epsilon
         return self / mag
 
-    def homogenize(self) -> 'vector[TNum]':
-        """Convert all elements to Copapy values if any element is a Copapy value.
-
-        Returns:
-            Vector with homogeneous element type.
-        """
-        if any(isinstance(val, value) for val in self.values):
-            return vector(mixed_homogenize(self))
-        else:
-            return self
-
     def map(self, func: Callable[[Any], value[U] | U]) -> 'vector[U]':
         """Applies a function to each element of the vector and returns a new vector.
 
@@ -435,11 +306,23 @@ class vector(ArrayType[TNum]):
         """
         return vector(func(x) for x in self.values)
 
-    def _map2(self, other: VecNumLike, func: Callable[[Any, Any], value[int] | value[float]]) -> 'vector[Any]':
+    def _elementwise(self, other: Any, op: Callable[[Any, Any], Any], array_op: str,
+                     reverse: bool = False) -> 'vector[Any]':
+        ret: vector[Any] = super()._elementwise(other, op, array_op, reverse)
+        return ret
+
+    def _elementwise_operand(self, other: Any) -> Any:
+        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
+            return NotImplemented  # These implement the reflected operation
+        if isinstance(other, Sequence):
+            return vector(other)
+        return other
+
+    def _map_elements(self, other: Any, op: Callable[[Any, Any], Any]) -> 'vector[Any]':
         if isinstance(other, vector):
             assert len(self.values) == len(other.values)
-            return vector(func(a, b) for a, b in zip(self.values, other.values))
-        return vector(func(a, other) for a in self.values)
+            return vector(op(a, b) for a, b in zip(self.values, other.values))
+        return vector(op(a, other) for a in self.values)
 
 
 def cross(v1: vector[float], v2: vector[float]) -> vector[float]:
