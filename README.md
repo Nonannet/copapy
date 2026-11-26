@@ -14,7 +14,7 @@ Embedded systems come with a variety of CPU architectures. The **copy-and-patch*
 
 The main features can be summarized as:
 - Fast to write & easy to read
-- Memory and type safety with a minimal set of runtime errors
+- Memory and type safety, no runtime errors
 - Deterministic execution
 - Automatic differentiation for efficient realtime optimization (reverse-mode)
 - Optimized machine code for x86_64, ARM32 (Cortex-A and Cortex-M), ARM64, RISC-V (32 and 64 Bit) and TriCore (AURIX)
@@ -33,7 +33,7 @@ The Copapy framework also includes a runner as a Python module built from the sa
 
 The computation engine is fully functional - for all above mentioned target architectures - and available for testing and experimentation simply by installing the package.
 
-Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing (logical execution time): a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7).
+Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing: a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7).
 
 Values of periodic tasks are signals in concept: one value per run of the task. `cp.delay`, `cp.integrate`, `cp.rate` and `cp.feedback` operate on these signals without side effects. Their state is kept in the memory of the task, `cp.dt` is the period of the task. Orientations as quaternions are integrated from angular velocities by `cp.integrate_rotation(gyro)`, `cp.angular_rate(q)` is the angular velocity of an orientation:
 
@@ -49,9 +49,7 @@ tg.deploy(cp.Task(smoothed, period=1e-3))
 tg.step(0.1)  # 100 runs in simulated time
 ```
 
-Array stencils for handling large arrays - e.g., for machine vision and neural network applications - are available and use auto-vectorizing of the C compiler. Automatic differentiation covers element-wise array operations, reductions and matrix products, but not yet convolutions, pooling, sorting, transposing and slicing of arrays.
-
-Furthermore in development is currently constant regrouping for further symbolic optimization of the computation graph.
+Array stencils for handling large arrays - e.g., for machine vision and neural network applications - are available and use auto-vectorizing of the C compiler.
 
 Benchmark performance shows promising numbers. The following chart compares three ways of running the same computation with Copapy and NumPy 2.0.1:
 
@@ -93,7 +91,7 @@ rms = rms_error(measured * 2, reference)
 unit = normalize(reference)  # array([0.183, 0.365, 0.548, 0.730], dtype=float32)
 ```
 
-Arguments can be numbers, sequences of numbers, or arrays with the buffer protocol, such as NumPy arrays. A function is compiled again for each new combination of argument types and array shapes. NumPy arrays of byte, 32 bit int or 32 bit float are copied to the compiled code as they are, other numeric types are converted to 32 bit. Array results are returned as nested lists, or as NumPy arrays if marked with `cp.map_to_numpy`. Such a NumPy array is a view of the memory of the compiled code and changes with the next call, unless `copy=True` is passed.
+Arguments can be numbers, sequences of numbers, or arrays with the buffer protocol, such as NumPy arrays. A function is compiled again for each new combination of argument types and array shapes. NumPy arrays of byte, 32 bit int or 32 bit float are copied to the compiled code as they are, other numeric types are converted to 32 bit. Array results are returned as nested lists, or as NumPy arrays if marked with `cp.map_to_numpy`.
 
 
 
@@ -376,7 +374,7 @@ The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it
 
 This project is licensed under the MIT license - see the [LICENSE](LICENSE) file for details.
 
-[^1]: Floating-point operations follow IEEE 754 and produce inf or nan instead of errors, e.g. for a division by zero. Integer floor division and modulo are rounded towards -inf like in Python: dividing by a constant zero raises `ZeroDivisionError` when the computation is traced; with a variable divisor `x // 0` gives 0 and `x % 0` gives `x` at runtime.
+[^1]: Floating-point operations follow IEEE 754 and produce inf or nan instead of errors, e.g. for a division by zero. Integer floor division and modulo  dividing by a constant zero raises `ZeroDivisionError` at tracing time and with a variable divisor `x // 0` it gives 0 and `x % 0` gives `x` at runtime.
 
 [^2]: The compiler must support tail-call optimization (TCO). Currently, GCC is supported. Porting to a new architecture requires implementing a subset of relocation types used by that architecture.
 
