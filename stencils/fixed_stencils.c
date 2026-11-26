@@ -110,6 +110,18 @@ STENCIL void svd_floatarr(void) {
     result_float_ref();
 }
 
+STENCIL void fft_floatarr_floatarr(void) {
+    // Discrete Fourier transform, the result is the real and the imaginary part
+    aux_arr_fft_float(REF(ref_arg0), REF(ref_arg1), REF(ref_out), REF(ref_arg2), REF(ref_arg3));
+    result_float_ref();
+}
+
+STENCIL void scatteradd_floatarr(void) {
+    // Gradient of a strided copy
+    aux_arr_scatteradd_float(REF(ref_arg0), REF(ref_out), REF(ref_arg1), *(int *)REF(ref_arg2));
+    result_float_ref();
+}
+
 STENCIL void copy32_arr(void) {
     // Strided copy of 32 bit elements
     aux_arr_copy32(REF(ref_arg0), REF(ref_out), REF(ref_arg1));

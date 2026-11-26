@@ -81,6 +81,24 @@ KERNEL void aux_arr_copy8(const byte *restrict a, byte *restrict o, const int *r
 
 #undef STRIDED_COPY
 
+// Gradient of the strided copy of float elements (aux_arr_copy32): the elements
+// of g are added to the n elements of o at the positions they were copied from,
+// all other elements are 0. Broadcasted elements (stride 0) are summed up.
+// Parameters p like for aux_arr_copy32.
+KERNEL void aux_arr_scatteradd_float(const float *restrict g, float *restrict o, const int *restrict p, int n) {
+    for (int i = 0; i < n; i++) o[i] = 0.0f;
+    float *d = o + p[0];
+    int n0 = p[1], n1 = p[2], n2 = p[3], n3 = p[4];
+    int s0 = p[5], s1 = p[6], s2 = p[7], s3 = p[8];
+    for (int i0 = 0; i0 < n0; i0++)
+        for (int i1 = 0; i1 < n1; i1++)
+            for (int i2 = 0; i2 < n2; i2++) {
+                float *r = d + i0 * s0 + i1 * s1 + i2 * s2;
+                for (int i3 = 0; i3 < n3; i3++) r[i3 * s3] += g[i3];
+                g += n3;
+            }
+}
+
 // Copy of the ring buffer a of n 32 bit elements starting at the element
 // s (0 <= s < n): o[i] = a[(s + i) % n], as two contiguous copies
 KERNEL void aux_arr_roll32(const int *restrict a, int *restrict o, int s, int n) {
@@ -351,6 +369,158 @@ KERNEL void aux_arr_svd_float(const float *restrict a, float *restrict o, float 
         for (int j = 0; j < k; j++) o[i * k + j] = tall ? b[j * r + i] : v[j * k + i];
     for (int j = 0; j < k; j++)
         for (int i = 0; i < n; i++) vh[j * n + i] = tall ? v[j * k + i] : b[j * r + i];
+}
+
+// Discrete Fourier transform of batch rows of n complex elements: the iterative
+// radix-2 FFT for n a power of 2, otherwise the direct sum (n^2 operations).
+// There are no data dependent branches: the execution time only depends on the
+// parameters.
+//
+// Row b of the input x_j (j < n) is read from m elements at re + b * m and
+// im + b * m, the elements j >= m are 0 (zero padding). With the hermitian flag
+// the elements j > n / 2 are the conjugates of the elements n - j: the input
+// of an inverse real FFT, only the frequencies 0 to n / 2 are read.
+//
+// X_k = scale * sum_j x_j * w_n^(j k) with w_n = cos(2 pi / n) -+ i sin(2 pi / n)
+// (- forward, + inverse). The table t holds the real parts tc and then the
+// imaginary parts ts of L twiddle factors, followed by the scale:
+//   n a power of 2: L = n - 1, the factors w_len^k (k < len / 2) of each stage
+//     of sub-transforms of len = 2, 4, ..., n elements are stored contiguously
+//     at the offset len / 2 - 1 (vector loads in the butterfly loop)
+//   other n: L = n, the factors w_n^l for l < n
+//
+// With the fold flag X_k + conj(X_(n-k)) is written for 0 < k < n - k: the
+// adjoint of the hermitian input. The elements k > n / 2 are then undefined.
+//
+// Arguments:
+//     re, im: Real and imaginary parts of the input, im is only read with the imag flag
+//     o: Result: batch rows of n real parts followed by batch rows of n imaginary parts
+//     t: Twiddle factors and the scale (2 L + 1 floats)
+//     p: Parameters n, m, flags and batch, for n a power of 2 followed by the
+//        bit-reversed indices of 0 to n - 1. Flags: 1 imaginary part, 2 hermitian
+//        input, 4 fold, 8 the imaginary part is stored after the real part (im = re + batch * m)
+KERNEL void aux_arr_fft_float(const float *re, const float *im, float *restrict o, const float *restrict t, const int *restrict p) {
+    int n = p[0], m = p[1], flags = p[2], batch = p[3];
+    int has_im = flags & 1, herm = flags & 2, fold = flags & 4;
+    im = (flags & 8) ? re + batch * m : has_im ? im : re;
+    int half = n >> 1;
+    int pow2 = (n & (n - 1)) == 0;
+    int len_t = pow2 ? n - 1 : n;
+    const float *tc = t, *ts = t + len_t;
+    const int *rev = p + 4;
+    float scale = t[2 * len_t];
+
+    for (int b = 0; b < batch; b++) {
+        const float *xr = re + b * m, *xi = im + b * m;
+        float *restrict yr = o + b * n;
+        float *restrict yi = o + (batch + b) * n;
+
+        if (pow2) {
+            // Input in bit-reversed order: element j is x_rev[j] (the bit reversal is
+            // its own inverse), a gather with a contiguous store
+            if (!herm && m == n) {
+                if (has_im) {
+                    for (int j = 0; j < n; j++) {
+                        int src = rev[j];
+                        yr[j] = xr[src];
+                        yi[j] = xi[src];
+                    }
+                } else {
+                    for (int j = 0; j < n; j++) {
+                        yr[j] = xr[rev[j]];
+                        yi[j] = 0.0f;
+                    }
+                }
+            } else {
+                for (int j = 0; j < n; j++) {
+                    int r = rev[j];
+                    int mir = herm && r > half;
+                    int src = mir ? n - r : r;
+                    float vr = 0.0f, vi = 0.0f;
+                    if (src < m) {
+                        vr = xr[src];
+                        if (has_im) vi = xi[src];
+                    }
+                    yr[j] = vr;
+                    yi[j] = mir ? -vi : vi;
+                }
+            }
+
+            // Stage of len = 2: twiddle factor 1
+            for (int i = 0; i + 1 < n; i += 2) {
+                float ar = yr[i], ai = yi[i], cr = yr[i + 1], ci = yi[i + 1];
+                yr[i] = ar + cr;
+                yi[i] = ai + ci;
+                yr[i + 1] = ar - cr;
+                yi[i + 1] = ai - ci;
+            }
+            // Stage of len = 4: twiddle factors 1 and -+i (ts[2] = -+1)
+            if (n >= 4) {
+                float s = ts[2];
+                for (int i = 0; i < n; i += 4) {
+                    float ar = yr[i], ai = yi[i], cr = yr[i + 2], ci = yi[i + 2];
+                    yr[i] = ar + cr;
+                    yi[i] = ai + ci;
+                    yr[i + 2] = ar - cr;
+                    yi[i + 2] = ai - ci;
+                    float br = yr[i + 1], bi = yi[i + 1];
+                    float pr = -yi[i + 3] * s, pi = yr[i + 3] * s;
+                    yr[i + 1] = br + pr;
+                    yi[i + 1] = bi + pi;
+                    yr[i + 3] = br - pr;
+                    yi[i + 3] = bi - pi;
+                }
+            }
+            // Butterflies of the stages with sub-transforms of len = 2 h >= 8 elements
+            for (int h = 4; h < n; h <<= 1) {
+                const float *restrict wc = tc + h - 1, *restrict ws = ts + h - 1;
+                for (int i = 0; i < n; i += 2 * h) {
+                    float *restrict ar = yr + i, *restrict ai = yi + i;
+                    float *restrict cr = yr + i + h, *restrict ci = yi + i + h;
+                    for (int k = 0; k < h; k++) {
+                        float pr = cr[k] * wc[k] - ci[k] * ws[k];
+                        float pi = cr[k] * ws[k] + ci[k] * wc[k];
+                        cr[k] = ar[k] - pr;
+                        ci[k] = ai[k] - pi;
+                        ar[k] += pr;
+                        ai[k] += pi;
+                    }
+                }
+            }
+        } else {
+            for (int k = 0; k < n; k++) {
+                float sr = 0.0f, si = 0.0f;
+                int l = 0;  // j * k modulo n
+                for (int j = 0; j < n; j++) {
+                    int mir = herm && j > half;
+                    int src = mir ? n - j : j;
+                    float vr = 0.0f, vi = 0.0f;
+                    if (src < m) {
+                        vr = xr[src];
+                        if (has_im) vi = xi[src];
+                    }
+                    if (mir) vi = -vi;
+                    sr += vr * tc[l] - vi * ts[l];
+                    si += vr * ts[l] + vi * tc[l];
+                    l += k;
+                    if (l >= n) l -= n;
+                }
+                yr[k] = sr;
+                yi[k] = si;
+            }
+        }
+
+        for (int j = 0; j < n; j++) {
+            yr[j] *= scale;
+            yi[j] *= scale;
+        }
+        if (fold) {
+            for (int k = 1; k <= (n - 1) >> 1; k++) {  // 0 < k < n - k
+                yr[k] += yr[n - k];
+                yi[k] -= yi[n - k];
+            }
+        }
+    }
 }
 
 // Value of the table fp (n >= 2 elements) at the fractional index t by linear

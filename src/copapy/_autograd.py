@@ -4,16 +4,17 @@ from . import value, vector, tensor
 import copapy.backend as cpb
 from typing import Any, Sequence, overload
 import copapy as cp
-from ._arrays import array
-from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, ArrayPack, ArrayElement, HeadNode, Constant, add_op
+from ._arrays import array, _add_array_op
+from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, ArrayPack, ArrayElement, HeadNode, Constant, add_op, value_from_number
 from ._linalg import solve_arrays, inv_array
 from ._interp import get_table_delta
+from .fft import _fft_op, _IMAG, _HERMITIAN, _FOLD, _PACKED
 
 # Operations with a derivative of 0 (integer results)
 _ZERO_GRAD_OPS = ('ge', 'gt', 'eq', 'ne', 'floordiv', 'floordivc', 'lshift', 'rshift', 'bwand', 'bwor', 'bwxor', 'int', 'bool', 'byte', 'sign', 'argsort', 'gtabs')
 
 # Array operations without a derivative rule
-_UNSUPPORTED_ARRAY_OPS = ('copy32', 'copy8', 'sort', 'conv2d', 'maxpool2d', 'avgpool2d')
+_UNSUPPORTED_ARRAY_OPS = ('copy8', 'sort', 'conv2d', 'maxpool2d', 'avgpool2d')
 
 
 def _resolve(net: Net) -> Net:
@@ -105,9 +106,10 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
     and y might be a scalar, a list of scalars, a vector, matrix or array. It
     uses automatic differentiation in reverse-mode.
 
-    Element-wise array operations, sum, min, max, dot and matrix products
-    are differentiated by array operations. Convolutions, pooling, sorting
-    and strided copies (transposing, slicing, broadcasting) are not supported.
+    Element-wise array operations, sum, min, max, dot, matrix products,
+    Fourier transforms and strided copies (transposing, slicing,
+    broadcasting) are differentiated by array operations. Convolutions,
+    pooling and sorting are not supported.
 
     Arguments:
         x: Value to return derivative of
@@ -251,6 +253,40 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
             m, n, _ = _const_ints(node.args[1])
             assert isinstance(out_net, ArrayNet)
             add_grad(a, _svd_grad(array._from_net(out_net, (out_net.length,)), g, m, n))
+
+        elif opn == 'fft':
+            # Linear transform y = s F x: the gradient of x is s F^H g, the transform in the
+            # opposite direction (conjugated twiddle factors) of the packed gradient. The
+            # adjoint of the hermitian input is the folded output and vice versa, the
+            # adjoint of the zero padding is the truncation to the m input elements.
+            n, m, flags, batch = _const_ints(node.args[3])[:4]
+            table = node.args[2].source
+            assert isinstance(table, ArrayConst)
+            count = (len(table.values) - 1) // 2
+            conj_table = list(table.values[:count]) + [-v for v in table.values[count:2 * count]] + [table.values[-1]]
+            adj_flags = _IMAG | _PACKED | (_HERMITIAN if flags & _FOLD else 0) | (_FOLD if flags & _HERMITIAN else 0)
+            adj = _fft_op(g, None, n, n, batch, adj_flags, conj_table)
+            if flags & _PACKED:
+                add_grad(a, adj[:, :, :m])
+            else:
+                add_grad(a, adj[0, :, :m])
+                if flags & _IMAG:
+                    add_grad(b, adj[1, :, :m])
+
+        elif opn == 'copy32':
+            # The gradient is added at the positions the elements were copied from
+            assert isinstance(args[0], ArrayNet)
+            length = args[0].length
+            scatter = _add_array_op('scatteradd_floatarr', [g.net, node.args[1], value_from_number(length).net], length)
+            assert isinstance(scatter.result, ArrayNet)
+            add_grad(a, array._from_net(scatter.result, (length,)))
+
+        elif opn == 'scatteradd':
+            # Adjoint of the strided copy that was scattered back
+            assert isinstance(args[0], ArrayNet)
+            copy = _add_array_op('copy32_arr', [g.net, node.args[1]], args[0].length, 'float')
+            assert isinstance(copy.result, ArrayNet)
+            add_grad(a, array._from_net(copy.result, (args[0].length,)))
 
         elif opn in ('lerp', 'bsearch'):
             # a is the table (lerp) or the grid (bsearch), b the position

@@ -6,6 +6,7 @@ from .nn import _float_array, _conv
 from ._casts import to_float
 from ._sorting import _as_array
 from ._mixed import mixed_sum
+from .windows import get_window
 from typing import Any, Sequence, overload
 import math
 
@@ -168,17 +169,8 @@ def gaussian_filter(a: Any, sigma: float | Sequence[float], truncate: float = 4.
     return type(a)._from_array(xa) if isinstance(a, ArrayType) else xa
 
 
-_WINDOWS: dict[str, tuple[float, ...]] = {
-    # Coefficients a_k of the cosine sum: sum((-1)^k * a_k * cos(2 * pi * k * n / (N - 1)))
-    'rectangular': (1.0,),
-    'hann': (0.5, 0.5),
-    'hamming': (0.54, 0.46),
-    'blackman': (0.42, 0.5, 0.08),
-}
-
-
 def firwin(numtaps: int, cutoff: float | Sequence[float], pass_zero: str = 'lowpass',
-           window: str = 'hamming', fs: float = 2.0) -> list[float]:
+           window: str | tuple[str, float] = 'hamming', fs: float = 2.0) -> list[float]:
     """
     Coefficients of a linear phase FIR filter designed by the window method
     (like scipy.signal.firwin). The filter is applied with convolve:
@@ -192,7 +184,8 @@ def firwin(numtaps: int, cutoff: float | Sequence[float], pass_zero: str = 'lowp
         cutoff: Cutoff frequency (half amplitude) in the unit of fs, two
             frequencies (lower, upper) for a band-pass.
         pass_zero: 'lowpass', 'highpass' or 'bandpass'
-        window: 'hamming', 'hann', 'blackman' or 'rectangular'
+        window: Name of a window of cp.windows.get_window, e.g. 'hamming',
+            'hann', 'blackman', 'rectangular' or ('kaiser', beta)
         fs: Sampling frequency, cutoff is relative to the Nyquist frequency
             for the default of 2.
 
@@ -202,10 +195,9 @@ def firwin(numtaps: int, cutoff: float | Sequence[float], pass_zero: str = 'lowp
     """
     if pass_zero not in ('lowpass', 'highpass', 'bandpass'):
         raise ValueError(f"pass_zero must be 'lowpass', 'highpass' or 'bandpass', not {pass_zero!r}")
-    if window not in _WINDOWS:
-        raise ValueError(f"window must be one of {', '.join(_WINDOWS)}, not {window!r}")
     if numtaps < 1:
         raise ValueError("numtaps must be at least 1")
+    win = get_window(window, numtaps, fftbins=False)
     if pass_zero == 'highpass' and numtaps % 2 == 0:
         raise ValueError("A high-pass requires an odd number of taps")
 
@@ -222,8 +214,7 @@ def firwin(numtaps: int, cutoff: float | Sequence[float], pass_zero: str = 'lowp
 
     center = 0.5 * (numtaps - 1)
     taps: list[float] = []
-    for n in range(numtaps):
-        w = sum((-1) ** k * a * math.cos(2 * math.pi * k * n / (numtaps - 1)) for k, a in enumerate(_WINDOWS[window])) if numtaps > 1 else 1.0
+    for n, w in enumerate(win):
         taps.append(w * (right * sinc(right * (n - center)) - left * sinc(left * (n - center))))
 
     # Gain of 1 in the pass band

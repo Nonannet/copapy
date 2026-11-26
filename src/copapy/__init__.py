@@ -57,6 +57,8 @@ from ._ringbuffer import ringbuffer
 from ._sorting import sort, argsort
 from . import nn
 from . import filters
+from . import windows
+from . import fft
 from . import controller
 from typing import TYPE_CHECKING
 
@@ -162,6 +164,8 @@ __all__ = [
     "argsort",
     "nn",
     "filters",
+    "windows",
+    "fft",
     "controller",
     "jit",
     "map_to_buffer",
