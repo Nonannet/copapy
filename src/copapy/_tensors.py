@@ -8,8 +8,13 @@ from ._helper_types import TNum, BinOp, U
 from ._basic_types import uni, unifloat, uniint, AnyNumLike
 
 TensorNumLike: TypeAlias = 'tensor[Any] | VecNumLike'
+"""A tensor, vector, number or copapy value of any type"""
+
 TensorIntLike: TypeAlias = 'tensor[int] | VecIntLike'
+"""An int tensor, int vector, int number or copapy value of type int"""
+
 TensorFloatLike: TypeAlias = 'tensor[float] | VecFloatLike'
+"""A float tensor, float vector, float number or copapy value of type float"""
 
 
 def _static_keys(keys: 'Sequence[IndexLike]') -> 'TypeGuard[Sequence[int | slice]]':

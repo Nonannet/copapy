@@ -8,9 +8,16 @@ import copapy as cp
 from ._helper_types import TNum
 
 NumLike: TypeAlias = 'value[int] | value[float] | int | float'
+"""An int or float number or a copapy value of type int or float"""
+
 unifloat: TypeAlias = 'value[float] | float'
+"""A float number or a copapy value of type float"""
+
 uniint: TypeAlias = 'value[int] | int'
+"""An int number or a copapy value of type int"""
+
 AnyNumLike: TypeAlias = 'value[Any] | int | float'
+"""An int or float number or a copapy value of any type (incl. bool)"""
 
 stencil_cache: dict[tuple[str, str], stencil_database] = {}
 

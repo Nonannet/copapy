@@ -7,8 +7,13 @@ from ._arrays import ArrayType, array, IndexLike
 from ._basic_types import NumLike, uni, unifloat, uniint, AnyNumLike
 
 VecNumLike: TypeAlias = 'vector[Any] | AnyNumLike'
+"""A vector, number or copapy value of any type"""
+
 VecIntLike: TypeAlias = 'vector[int] | uniint'
+"""An int vector, int number or copapy value of type int"""
+
 VecFloatLike: TypeAlias = 'vector[float] | unifloat'
+"""A float vector, float number or copapy value of type float"""
 
 epsilon = 1e-20
 

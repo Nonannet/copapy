@@ -8,7 +8,10 @@ from ._math import sqrt, abs as _abs, atan2, exp, cos, sin, log
 from ._helper_types import BinOp
 
 CxScalarLike: TypeAlias = 'cxvalue | complex | NumLike'
+"""A complex scalar: a cxvalue, a Python complex or a real number or value"""
+
 CxTensorLike: TypeAlias = 'cxtensor | RealTensorLike | CxScalarLike'
+"""A complex or real tensor or vector, or a complex or real scalar"""
 
 
 def _is_zero(x: Any) -> bool:

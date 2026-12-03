@@ -60,6 +60,7 @@ from . import filters
 from . import windows
 from . import fft
 from . import controller
+from . import typing
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -167,6 +168,7 @@ __all__ = [
     "windows",
     "fft",
     "controller",
+    "typing",
     "jit",
     "map_to_buffer",
     "map_to_numpy"

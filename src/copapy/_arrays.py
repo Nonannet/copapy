@@ -150,8 +150,8 @@ def _from_bytes(net: ArrayNet, dtype: str) -> ArrayNet:
 IndexLike: TypeAlias = int | value[int] | slice
 """Index of one dimension: a number, a copapy value (computed at runtime) or a slice"""
 
-# Nested sequences of numbers or copapy values of one type, up to 3 dimensions
 NestedSequence: TypeAlias = 'Sequence[uni[TNum]] | Sequence[Sequence[uni[TNum]]] | Sequence[Sequence[Sequence[uni[TNum]]]]'
+"""Nested sequences of numbers or copapy values of one type, up to 3 dimensions"""
 
 
 class array(Generic[TNum]):
@@ -953,4 +953,8 @@ def _op_result(arr: array[Any], op: str) -> array[Any]:
     return array._from_net(arr.net, arr.shape, 'bool') if op in COMPARISONS else arr
 
 ArrayLike: TypeAlias = array[Any] | ArrayType[Any] | Sequence[Any]
+"""Anything that can be converted to an array: an array, vector, tensor
+or a (nested) sequence of numbers or copapy values"""
+
 ArrayLike1D: TypeAlias = array[Any] | ArrayType[Any] | Sequence[float | value[Any]]
+"""Like ArrayLike, but a plain sequence must be flat (one dimension)"""
