@@ -8,7 +8,7 @@ from ._arrays import array, _add_array_op
 from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, ArrayPack, ArrayElement, HeadNode, Constant, add_op, value_from_number
 from ._linalg import solve_arrays, inv_array
 from ._interp import get_table_delta
-from .fft import _fft_op, _IMAG, _HERMITIAN, _FOLD, _PACKED
+from ._fft import _fft_op, _IMAG, _HERMITIAN, _FOLD, _PACKED
 
 # Operations with a derivative of 0 (integer results)
 _ZERO_GRAD_OPS = ('ge', 'gt', 'eq', 'ne', 'floordiv', 'floordivc', 'lshift', 'rshift', 'bwand', 'bwor', 'bwxor', 'int', 'bool', 'byte', 'sign', 'argsort', 'gtabs')

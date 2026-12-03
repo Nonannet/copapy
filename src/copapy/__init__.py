@@ -61,9 +61,9 @@ from . import windows
 from . import fft
 from . import controller
 from . import typing
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING as _TYPE_CHECKING
 
-if TYPE_CHECKING:
+if _TYPE_CHECKING:
     __version__: str
 else:
     try:

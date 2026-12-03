@@ -8,6 +8,7 @@ import pytest
 
 import copapy as cp
 from copapy import filters
+from copapy._filters import _estimate_numtaps
 from copapy.backend import get_dag_stats
 
 
@@ -335,7 +336,7 @@ def test_lowpass_highpass_bandpass() -> None:
 
 def test_estimated_numtaps() -> None:
     """Without numtaps the number of coefficients is estimated from the transition width"""
-    estimate = filters._estimate_numtaps  # pyright: ignore[reportPrivateUsage]
+    estimate = _estimate_numtaps
     assert estimate(50.0, 'hamming', 1000.0, None) == 133  # width 25: 3.3 * 1000 / 25
     assert estimate(450.0, 'hamming', 1000.0, None) == 133  # nearest edge is the Nyquist frequency
     assert estimate((80.0, 250.0), 'hamming', 1000.0, None) == 83  # width 40

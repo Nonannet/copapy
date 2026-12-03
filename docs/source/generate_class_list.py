@@ -174,15 +174,15 @@ if __name__ == "__main__":
 
         write_functions(f, ['*'], 'copapy', title='Linear algebra functions', path_patterns=['*_linalg*'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.nn', title='ANN functions', path_patterns=['*nn.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.nn', title='ANN functions', path_patterns=['*_nn.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.filters', title='Filter functions', path_patterns=['*filters.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.filters', title='Filter functions', path_patterns=['*_filters.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.windows', title='Window functions', path_patterns=['*windows.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.windows', title='Window functions', path_patterns=['*_windows.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.fft', title='Fourier transforms', path_patterns=['*fft.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.fft', title='Fourier transforms', path_patterns=['*_fft.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.controller', title='Controller functions', path_patterns=['*controller.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.controller', title='Controller functions', path_patterns=['*_controller.py'], api_dir=api_dir)
 
         write_types(f, 'copapy.typing', title='Types', api_dir=api_dir)
 
