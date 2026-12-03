@@ -47,6 +47,7 @@ class PatchFlag(IntFlag):
     DATA = 1    # Value is relative to the start of the data memory
     PC_REL = 2  # Subtract the address of the patched instruction
     PAGE = 4    # Round target and instruction address down to 4 KiB pages
+    IN_DATA = 8  # The patched word is in the data memory (e.g. jump table), else in the code memory
 
 
 class data_writer():

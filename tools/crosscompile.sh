@@ -89,6 +89,9 @@ RISCV_FLAGS="-mcmodel=medany -mno-relax"
 riscv32-unknown-linux-musl-gcc $FLAGS $RISCV_FLAGS -$OPT -c $SRC -o $STMP
 riscv32-unknown-linux-musl-ld -r $STMP /object_files/musl_objects_riscv32.o -o $DEST/stencils_riscv32_$OPT.o
 
+# RISC-V 32 Bit without FPU (RV32IMAC, soft float, e.g. ESP32-C6), math functions from picolibc
+bash tools/build_riscv32imac.sh
+
 # RISC-V 64 Bit
 riscv64-linux-gnu-gcc-13 $FLAGS $RISCV_FLAGS -$OPT -c $SRC -o $STMP
 riscv64-linux-gnu-ld -r $STMP /object_files/musl_objects_riscv64.o -o $DEST/stencils_riscv64_$OPT.o

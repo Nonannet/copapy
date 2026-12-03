@@ -1,0 +1,15 @@
+/*
+ * The runner communicates over the built-in USB Serial/JTAG controller (USB
+ * id 303A:1001), the Zephyr console stays on UART0 (USB-UART bridge of the
+ * DevKitC, GPIO16/17).
+ */
+
+/ {
+	chosen {
+		coparun,uart = &usb_serial;
+	};
+};
+
+&usb_serial {
+	status = "okay";
+};

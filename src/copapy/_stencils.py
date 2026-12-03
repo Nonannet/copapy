@@ -56,6 +56,9 @@ DOUBLE_CALL_RELOCATIONS = ('R_RISCV_CALL', 'R_RISCV_CALL_PLT')
 # them without symbol and with the branch displacement as addend
 TRICORE_BRANCH_RELOCATIONS = ('R_TRICORE_24REL', 'R_TRICORE_15REL')
 
+# Absolute 32 bit addresses in data sections (e.g. switch jump tables of libgcc)
+DATA_ABS32_RELOCATIONS = ('R_RISCV_32', 'R_ARM_ABS32', 'R_386_32')
+
 SHF_EXECINSTR = 0x4
 
 
@@ -70,6 +73,7 @@ class patch_entry:
 
     Attributes:
         address (int): Address of the patched instruction relative to the start of the code memory
+            (of the patched word relative to the start of the data memory with the IN_DATA flag)
         value (int): Target address (S + A) relative to the start of the code or data memory
         mask (int): Bit-mask of the patched instruction field (only used for BITFIELD encoding)
         shift (int): Number of bits the calculated value is shifted right before encoding
@@ -241,6 +245,7 @@ class stencil_database():
 
         self._relocation_cache: dict[tuple[str, bool], list[relocation_entry]] = {}
         self._stencil_cache: dict[str, tuple[int, int, bytes]] = {}
+        self._data_relocations: 'dict[int, list[pelfy.elf_relocation]] | None' = None
 
         # Functions by code section index (with -ffunction-sections each
         # function has its own section)
@@ -266,6 +271,33 @@ class stencil_database():
                    sym.info != 'STT_FUNC' and not sym.name.startswith(('dummy_', 'ref_')):
                     ret.add(sym.section.index)
         return list(ret)
+
+    def get_data_relocations(self, section_index: int) -> list[tuple[int, int, int]]:
+        """Absolute 32 bit addresses in a data section, e.g. the entries of a
+        switch jump table pointing to labels in a code section
+
+        Arguments:
+            section_index: Index of the data section
+
+        Returns:
+            List of (offset in the data section, index of the target section,
+            target offset in that section)
+        """
+        if self._data_relocations is None:
+            self._data_relocations = {}
+            for reloc in self.elf.get_relocations():
+                if not reloc.target_section.fields['sh_flags'] & SHF_EXECINSTR:
+                    self._data_relocations.setdefault(reloc.target_section.index, []).append(reloc)
+
+        ret: list[tuple[int, int, int]] = []
+        for reloc in self._data_relocations.get(section_index, []):
+            section_name = reloc.target_section.name
+            if reloc.type not in DATA_ABS32_RELOCATIONS:
+                raise NotImplementedError(f"Relocation type {reloc.type} in data section {section_name} not implemented")
+            target = reloc.symbol
+            assert target.section, f"Undefined symbol {target.name} referenced in data section {section_name}"
+            ret.append((reloc.fields['r_offset'], target.section.index, target.fields['st_value'] + reloc.fields['r_addend']))
+        return ret
 
     def get_relocations(self, symbol_name: str, stencil: bool = False) -> Generator[relocation_entry, None, None]:
         cache_key = (symbol_name, stencil)

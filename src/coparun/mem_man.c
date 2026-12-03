@@ -109,6 +109,10 @@ int mark_mem_executable(uint8_t *memory, uint32_t memory_len) {
        Cortex-M7), no-ops if the cache management is not enabled */
     sys_cache_data_flush_range(memory, memory_len);
     sys_cache_instr_invd_range(memory, memory_len);
+#ifdef __riscv
+    /* Instruction fetch is only ordered after the stores by fence.i */
+    __asm__ volatile("fence.i" ::: "memory");
+#endif
     return 1;
 }
 

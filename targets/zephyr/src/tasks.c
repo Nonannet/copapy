@@ -26,6 +26,7 @@
 #define MAX_TASKS CONFIG_COPARUN_MAX_TASKS
 #define LOAD_LIMIT CONFIG_COPARUN_MAX_TASK_LOAD  /* percent */
 #define LOAD_HYSTERESIS 5                         /* percent */
+#define LOAD_UNKNOWN 1000                         /* percent, above any limit */
 #define SUPERVISOR_PRIORITY (CONFIG_COPARUN_TASK_PRIORITY - 1)
 #define DEGRADED_PRIORITY (CONFIG_MAIN_THREAD_PRIORITY + 1)
 
@@ -93,12 +94,17 @@ static void set_degraded(task_t *task, uint32_t index, bool degraded) {
     k_thread_priority_set(&task_threads[index], (degraded ? DEGRADED_PRIORITY : CONFIG_COPARUN_TASK_PRIORITY) + (int)index);
 }
 
-/* Estimated load of a task in percent: mean CPU time of its jobs per period */
+/* Estimated load of a task in percent: mean CPU time of its finished jobs per
+   period (runs counts a job from its start, a busy job is not finished; if it
+   is released but not started yet the estimate is slightly too high). Without
+   a finished job the load is unknown (e.g. a task degraded during its first
+   job), the task is not restored before a job has finished. */
 static uint32_t estimated_load(const task_t *task) {
     uint64_t sum = (uint64_t)task->exec_sum_hi << 32 | task->exec_sum_lo;
+    uint32_t unfinished = task->busy ? 1 : 0;
 
-    if (!task->runs) return 0;
-    return (uint32_t)(sum * 100 / task->runs / ((uint64_t)task->period * tick_ns));
+    if (task->runs <= unfinished) return LOAD_UNKNOWN;
+    return (uint32_t)MIN(sum * 100 / (task->runs - unfinished) / ((uint64_t)task->period * tick_ns), LOAD_UNKNOWN);
 }
 
 static void supervisor_thread(void *p1, void *p2, void *p3) {

@@ -40,6 +40,14 @@ RUN wget https://github.com/NoMore201/tricore-gcc-toolchain/releases/download/11
 
 ENV PATH=$PATH:/opt/tricore/bin
 
+# RISC-V toolchain of the Zephyr SDK with picolibc, for the soft float
+# stencils of RV32IMAC (e.g. ESP32-C6, tools/build_riscv32imac.sh finds it
+# in /opt/zephyr-sdk/gnu)
+RUN wget https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz && \
+    mkdir -p /opt/zephyr-sdk/gnu && \
+    tar -xf toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz -C /opt/zephyr-sdk/gnu && \
+    rm toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz
+
 COPY *.sh ./
 
 RUN sh get_and_build_musl.sh

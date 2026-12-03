@@ -241,8 +241,14 @@ int update_data_offs(runmem_t *context) {
 
 int apply_patch(runmem_t *context, uint32_t offs, int32_t value, uint32_t patch_mask,
                 uint8_t encoding, uint8_t shift, uint8_t flags) {
-    uint8_t *patch_addr = context->executable_memory + offs;
-    uint8_t *base = (flags & PATCH_FLAG_DATA) ? context->data_memory : context->executable_memory;
+    uint8_t *patch_addr = ((flags & PATCH_FLAG_IN_DATA) ? \
+        context->data_memory : \
+        context->executable_memory) + offs;
+
+    uint8_t *base = (flags & PATCH_FLAG_DATA) ? \
+        context->data_memory : \
+        context->executable_memory;
+
     uintptr_t target = (uintptr_t)(base + value);  // S + A
     uintptr_t pc = (uintptr_t)patch_addr;          // P
     intptr_t result;

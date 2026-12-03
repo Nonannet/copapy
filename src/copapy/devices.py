@@ -53,5 +53,12 @@ teensy41 = Device('teensy41', 'armv7mthumb_fpv5', usb_id=(0x2FE3, 0x0004), mem=(
     MemRegion('OCRAM2', 0x20200000, 0x80000),
     MemRegion('OCRAM', 0x20280000, 0x40000)))
 
+# ESP32-C6-DevKitC (RV32IMAC without FPU), runner on the built-in USB
+# Serial/JTAG controller. Its USB id is shared by all Espressif chips with
+# this controller (e.g. ESP32-C3 and -S3), specify the port if several are connected.
+esp32c6 = Device('esp32c6_devkitc', 'riscv32imac', usb_id=(0x303A, 0x1001), mem=(
+    MemRegion('SRAMHP', 0x40800000, 0x80000),
+    MemRegion('SRAMLP', 0x50000000, 0x4000)))
+
 # Arm MPS2 board with Cortex-M7, used in qemu (qemu-system-arm -M mps2-an500)
 mps2_an500 = Device('mps2_an500', 'armv7mthumb_fpv5')

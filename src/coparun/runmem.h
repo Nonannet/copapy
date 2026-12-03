@@ -43,6 +43,7 @@
 
 /* PATCH command arguments:
  *   uint32 offs      address of the patched instruction relative to code memory
+ *                    (relative to data memory with PATCH_FLAG_IN_DATA)
  *   int32  value     target address (S + A) relative to code or data memory
  *   uint32 mask      bit mask of the instruction field (PATCH_ENC_BITFIELD only)
  *   uint8  encoding  PATCH_ENC_*
@@ -52,7 +53,7 @@
  *
  * The runner calculates the value to insert as:
  *   S = (flags & DATA ? data_memory : executable_memory) + value
- *   P = executable_memory + offs
+ *   P = (flags & IN_DATA ? data_memory : executable_memory) + offs
  *   with PAGE: S and P rounded down to 4 KiB pages
  *   result = ((flags & PC_REL) ? S - P : S) >> shift
  */
@@ -75,6 +76,7 @@
 #define PATCH_FLAG_DATA   0x01  /* value is relative to data memory (else code memory) */
 #define PATCH_FLAG_PC_REL 0x02  /* subtract address of the patched instruction */
 #define PATCH_FLAG_PAGE   0x04  /* round target and instruction address down to 4 KiB pages */
+#define PATCH_FLAG_IN_DATA 0x08 /* patched word is in data memory, else code memory */
 
 /* Parser states: a command stream can be passed in parts to parse_commands */
 #define RX_STATE_IDLE 0  /* next bytes are a command */

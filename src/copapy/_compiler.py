@@ -609,6 +609,20 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
     # Prepare program code and relocations
     section_addr_lookup = {id: offs for id, offs, _ in section_mem_layout}
 
+    # Absolute addresses in the constant sections (e.g. jump tables pointing to
+    # labels in an auxiliary function), entries for code that is not loaded are unused
+    code_section_lookup = {id: offs for id, offs, _ in code_section_layout}
+    for section_id, start, _ in section_mem_layout:
+        for reloc_offset, target_section, target_offset in sdb.get_data_relocations(section_id):
+            if target_section in code_section_lookup:
+                value, base = code_section_lookup[target_section] + target_offset, binw.PatchFlag.CODE
+            elif target_section in section_addr_lookup:
+                value, base = section_addr_lookup[target_section] + target_offset, binw.PatchFlag.DATA
+            else:
+                continue
+            patch_list.append(patch_entry(start + reloc_offset, value, 0xFFFFFFFF, 0, binw.PatchEncoding.BITFIELD,
+                                          base | binw.PatchFlag.IN_DATA))
+
     all_variables: list[dict[Net, tuple[int, int, str]]] = []
     entry_points: list[int] = []
     offset = aux_func_len

@@ -366,9 +366,10 @@ The runner for the Zephyr RTOS (`targets/zephyr`) is built in a Zephyr workspace
 ```bash
 bash tools/build_zephyr.sh mps2/an500  # Cortex-M7 in qemu-system-arm
 bash tools/build_zephyr.sh teensy41    # Teensy 4.1, runner on the USB port
+bash tools/build_zephyr.sh esp32c6_devkitc/esp32c6/hpcore  # ESP32-C6, runner on the USB Serial/JTAG port
 ```
 
-The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it in qemu (path of `qemu-system-arm` in the environment variable `QEMU_SYSTEM_ARM`) or on a board (serial port in `COPARUN_SERIAL_PORT`).
+The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it in qemu (path of `qemu-system-arm` in the environment variable `QEMU_SYSTEM_ARM`) or on a board (serial port in `COPARUN_SERIAL_PORT`, device in `COPARUN_DEVICE`, e.g. `esp32c6`; default `teensy41`). See `targets/zephyr/README.md` for the boards.
 
 ## License
 
@@ -378,4 +379,4 @@ This project is licensed under the MIT license - see the [LICENSE](LICENSE) file
 
 [^2]: The compiler must support tail-call optimization (TCO). Currently, GCC is supported. Porting to a new architecture requires implementing a subset of relocation types used by that architecture.
 
-[^3]: Supported architectures: x86_64, x86 (32 Bit), AArch64, ARMv6/7 (non-Thumb), ARMv7 Thumb for Cortex-A and Cortex-M (M4 and M7), ARMv8.1-M Thumb with Helium (Cortex-M55 and M85), RISC-V (RV32/RV64 with hardware floating point) and TriCore 1.6.1 (AURIX TC2xx).
+[^3]: Supported architectures: x86_64, x86 (32 Bit), AArch64, ARMv6/7 (non-Thumb), ARMv7 Thumb for Cortex-A and Cortex-M (M4 and M7), ARMv8.1-M Thumb with Helium (Cortex-M55 and M85), RISC-V (RV32/RV64 with hardware floating point, RV32IMAC with soft float, e.g. ESP32-C6) and TriCore 1.6.1 (AURIX TC2xx).
