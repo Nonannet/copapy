@@ -1,0 +1,90 @@
+name: Build Firmware
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+env:
+  ZEPHYR_VERSION: v4.4.0
+  ZEPHYR_SDK_VERSION: 1.0.1
+  # Workspace and SDK outside the checkout, so they can be cached
+  ZEPHYR_WORKSPACE: ${{ github.workspace }}/../zephyrproject
+  ZEPHYR_SDK_DIR: ${{ github.workspace }}/../zephyr-sdk
+
+jobs:
+  build_teensy41:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # attach the firmware to the release of the tag
+    steps:
+      - uses: actions/checkout@v7
+
+      # Zephyr 4.4 requires Python >= 3.12
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Install host tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build gperf device-tree-compiler
+          pip install west
+
+      - name: Cache Zephyr workspace and SDK
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ZEPHYR_WORKSPACE }}
+            ${{ env.ZEPHYR_SDK_DIR }}
+          key: zephyr-${{ env.ZEPHYR_VERSION }}-sdk-${{ env.ZEPHYR_SDK_VERSION }}-cmsis-hal_nxp
+
+      # Only the modules the runner needs (Cortex-M and NXP i.MX RT HAL)
+      - name: Set up Zephyr workspace
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          west init -m https://github.com/zephyrproject-rtos/zephyr --mr "$ZEPHYR_VERSION" "$ZEPHYR_WORKSPACE"
+          cd "$ZEPHYR_WORKSPACE"
+          west config manifest.project-filter -- '-.*,+cmsis,+cmsis_6,+hal_nxp'
+          west update --narrow -o=--depth=1
+
+      - name: Install Zephyr SDK (ARM toolchain)
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: ${{ env.ZEPHYR_WORKSPACE }}
+        run: west sdk install --version "$ZEPHYR_SDK_VERSION" -b "$ZEPHYR_SDK_DIR" -t arm-zephyr-eabi
+
+      - name: Install Zephyr Python requirements
+        run: pip install -r "$ZEPHYR_WORKSPACE/zephyr/scripts/requirements-base.txt"
+
+      - name: Build runner for Teensy 4.1
+        run: |
+          export ZEPHYR_BASE="$ZEPHYR_WORKSPACE/zephyr"
+          export ZEPHYR_SDK_INSTALL_DIR="$(echo "$ZEPHYR_SDK_DIR"/zephyr-sdk-*)"
+          bash tools/build_zephyr.sh teensy41
+          mkdir -p firmware
+          cp build/zephyr/teensy41/zephyr/zephyr.hex firmware/coparun-zephyr-teensy41.hex
+          cp build/runner/coparun-zephyr-teensy41.elf firmware/
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: firmware-teensy41
+          path: firmware/*
+
+      # The release may already exist (created by the stencil release in ci.yml)
+      - name: Attach firmware to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" &>/dev/null; then
+            gh release upload "$TAG" firmware/* --clobber
+          else
+            gh release create "$TAG" firmware/* \
+              --prerelease \
+              --title "$TAG" \
+              --notes "Automated release for $TAG"
+          fi
