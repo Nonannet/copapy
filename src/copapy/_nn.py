@@ -1,3 +1,4 @@
+"""Implementation of copapy.nn"""
 from . import vector
 from . import tensor
 from . import value
@@ -7,10 +8,6 @@ from ._arrays import array, ArrayType, ArrayLike, _add_array_op, _size
 from ._basic_types import ArrayNet, uni
 from ._tensors import RealTensorLike
 from ._helper_types import U
-
-__all__ = ["relu", "sigmoid", "softmax", "linear", "conv1d", "conv2d",
-           "max_pool1d", "max_pool2d", "avg_pool1d", "avg_pool2d", "global_avg_pool2d"]
-
 
 
 @overload

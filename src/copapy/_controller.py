@@ -1,18 +1,9 @@
-"""Controllers for periodic tasks. Like the time dependent operations
-(cp.delay, cp.integrate, cp.rate, cp.feedback) they are functions of signals
-without side effects: their state is kept in the memory of the task computing
-them, the time step is the period of the task (cp.dt) or a given dt.
-
-Gains and limits can be numbers or copapy values; values can be changed by
-tg.write_value while the task is running (e.g. for tuning).
-"""
+"""Implementation of copapy.controller"""
 from typing import Any
 from ._basic_types import value, unifloat
 from ._temporal import delay, feedback, rate, time_constant, gated, delay_value
 from ._math import minimum, maximum
 from ._flow import iif
-
-__all__ = ["pid"]
 
 
 def _is_number(x: Any, number: float) -> bool:

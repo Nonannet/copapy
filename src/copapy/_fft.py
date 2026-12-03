@@ -1,19 +1,4 @@
-"""
-Discrete Fourier transforms with the interface of numpy.fft.
-
-The transforms are computed by a single array stencil: the iterative radix-2
-FFT for lengths that are a power of 2, the direct sum (n^2 operations) for
-other lengths. The execution time only depends on the length, not on the
-values. The twiddle factors are computed at trace time in double precision
-and stored as constant table. Constant inputs are transformed at trace time.
-
-Automatic differentiation is supported. A spectral analysis of 256 samples
-taken with a sampling frequency of 1 kHz:
-
-    >>> window = cp.windows.hann(256, sym=False)
-    >>> magnitude = abs(cp.fft.rfft(samples * window))
-    >>> freqs = cp.fft.rfftfreq(256, d=1e-3)
-"""
+"""Implementation of copapy.fft"""
 import cmath
 import math
 from typing import Any, Sequence
@@ -22,8 +7,6 @@ from ._basic_types import ArrayNet, value
 from ._arrays import array, _add_array_op, _size
 from ._tensors import tensor
 from ._complex import cxtensor
-
-__all__ = ["fft", "ifft", "rfft", "irfft", "fftfreq", "rfftfreq"]
 
 # Flags of the fft stencil (see aux_arr_fft_float)
 _IMAG = 1  # The imaginary part of the input is read

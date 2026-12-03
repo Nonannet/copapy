@@ -1,16 +1,15 @@
+"""Implementation of copapy.filters"""
 from ._vectors import vector
 from ._tensors import tensor
 from ._basic_types import value, unifloat
 from ._arrays import array, ArrayType, ArrayLike1D, _size
-from .nn import _float_array, _conv
+from ._nn import _float_array, _conv
 from ._casts import to_float
 from ._sorting import _as_array
 from ._mixed import mixed_sum
-from .windows import get_window
+from ._windows import get_window
 from typing import Any, Sequence, overload
 import math
-
-__all__ = ["median", "convolve", "firwin", "lowpass", "highpass", "bandpass","gaussian_filter","mean"]
 
 
 def _1d_input(x: Any) -> ArrayType[Any] | array[Any]:
