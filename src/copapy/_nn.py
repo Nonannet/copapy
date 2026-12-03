@@ -5,7 +5,7 @@ from . import value
 from typing import Any, Sequence, overload
 import copapy as cp
 from ._arrays import array, ArrayType, ArrayLike, _add_array_op, _size
-from ._basic_types import ArrayNet, uni
+from ._basic_types import ArrayNet
 from ._tensors import RealTensorLike
 from ._helper_types import U
 
@@ -20,7 +20,7 @@ def relu(x: vector[U]) -> vector[U]: ...
 def relu(x: tensor[U]) -> tensor[U]: ...
 @overload
 def relu(x: array[U]) -> array[U]: ...
-def relu(x: uni[U] | array[U] | vector[U] | tensor[U]) -> Any:
+def relu(x: Any) -> Any:
     """Returns x for x > 0 and otherwise 0."""
     if isinstance(x, array):
         return x._binary_op('max', 0)
