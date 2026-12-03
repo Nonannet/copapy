@@ -1,6 +1,6 @@
 """Descriptions of the devices copapy programs can be deployed to with
 SerialTarget"""
-from types import SimpleNamespace
+from types import SimpleNamespace as _SimpleNamespace
 
 
 class MemRegion():
@@ -40,7 +40,7 @@ class Device():
         self.tick = tick
         self.frame_size = frame_size
         self.usb_id = usb_id
-        self.mem = SimpleNamespace(**{m.name: m for m in mem})
+        self.mem = _SimpleNamespace(**{m.name: m for m in mem})
 
     def __repr__(self) -> str:
         return f"Device({self.name})"

@@ -159,10 +159,30 @@ def test_gradient_code_size() -> None:
     assert 'cos_float' not in stats and 'mul_float_float' not in stats
 
 
-def test_unsupported_operations() -> None:
+def test_strided_copy_grad() -> None:
+    """Gradients of strided copies (transposing, slicing, broadcasting) are scattered back"""
     t = cp.tensor([[cp.value(1.0), cp.value(2.0)], [cp.value(3.0), cp.value(4.0)]], packed=True)
-    with pytest.raises(NotImplementedError):
-        cp.grad(((t * 2.0).T * t).sum(), t)  # strided copy of an array result
+    g = cp.grad(((t * 2.0).T * t).sum(), t)  # d/dt_ij of 2 sum(t_ji t_ij) = 4 t_ji
+    tg = cp.Target()
+    tg.compile(g)
+    tg.run()
+    assert list(tg.read_value(g).values) == pytest.approx([4.0, 12.0, 8.0, 16.0])
+
+    a = cp.array([[cp.value(float(i * 3 + j)) for j in range(3)] for i in range(3)], 'float') + 0.0
+    sliced = a[1:, ::2]  # elements 3, 5, 6, 8
+    row = a[0].broadcast_to((4, 3))  # row 0 used 4 times
+    loss = (sliced * sliced).sum() + (row * 2.0).sum()
+    ga = cp.grad(loss, a)
+    tg = cp.Target()
+    tg.compile(ga)
+    tg.run()
+    ref = [8.0] * 3 + [0.0] * 6
+    for k in (3, 5, 6, 8):
+        ref[k] = 2.0 * k
+    assert [v for row in tg.read_value(ga) for v in row] == pytest.approx(ref)
+
+
+def test_unsupported_operations() -> None:
     x = cp.array([[[1.0, 2.0, 3.0], [4.0, 5.0, 6.0], [7.0, 8.0, 9.0]]])
     with pytest.raises(NotImplementedError):
         cp.grad(cp.nn.conv2d(x, cp.array([[[[1.0, 2.0], [3.0, 4.0]]]])).sum(), x)

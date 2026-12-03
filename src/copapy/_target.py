@@ -1,15 +1,15 @@
-from typing import Iterable, overload, TypeVar, Any, Callable, TypeAlias
+from typing import Iterable, overload, Any, Callable, TypeAlias
 from . import _binwrite as binw
 from coparun_module import coparun, read_data_mem, data_mem, create_target, clear_target
 import importlib
 import copapy as cp
 import struct
-from ._basic_types import value, Net, Node, Store, NumLike, stencil_db_from_package, ArrayOp, ArrayElement, ArrayConst, ArrayPack, Delay, ArrayDelay, TimeStep, transl_type
+from ._basic_types import value, Net, Node, Store, NumLike, stencil_db_from_package, ArrayOp, ArrayElement, ArrayConst, ArrayPack, Delay, ArrayDelay, TimeStep, transl_type, uni
 from ._arrays import array, ArrayType
 from ._compiler import compile_to_dag, get_head_nets
 from ._stencils import stencil_database
+from ._helper_types import U
 
-T = TypeVar("T", int, float)
 Values: TypeAlias = 'Iterable[NumLike] | NumLike'
 
 # Cached programs by function and the kinds, types and shapes of the arguments
@@ -207,7 +207,7 @@ def _mapped(arr: array[Any] | ArrayType[Any], export: str) -> array[Any]:
     return ret
 
 
-def map_to_buffer(arr: array[T] | ArrayType[T]) -> array[T]:
+def map_to_buffer(arr: array[U] | ArrayType[U]) -> array[U]:
     """Mark an array, vector or tensor to be read out as memoryview
     instead of nested lists.
 
@@ -223,7 +223,7 @@ def map_to_buffer(arr: array[T] | ArrayType[T]) -> array[T]:
     return _mapped(arr, 'buffer')
 
 
-def map_to_numpy(arr: array[T] | ArrayType[T], copy: bool = False) -> array[T]:
+def map_to_numpy(arr: array[U] | ArrayType[U], copy: bool = False) -> array[U]:
     """Mark an array, vector or tensor to be returned by read out as
     numpy array (uint8, int32 or float32) instead of nested lists.
 
@@ -323,15 +323,15 @@ class _TargetBase():
         return net in self._values
 
     @overload
-    def read_value(self, variables: value[T]) -> T: ...
+    def read_value(self, variables: value[U]) -> U: ...
     @overload
     def read_value(self, variables: NumLike) -> float | int | bool: ...
     @overload
-    def read_value(self, variables: ArrayType[T]) -> ArrayType[T]: ...
+    def read_value(self, variables: ArrayType[U]) -> ArrayType[U]: ...
     @overload
-    def read_value(self, variables: Iterable[T | value[T]]) -> list[T]: ...
+    def read_value(self, variables: Iterable[uni[U]]) -> list[U]: ...
     @overload
-    def read_value(self, variables: array[T]) -> Any: ...
+    def read_value(self, variables: array[U]) -> Any: ...
     @overload
     def read_value(self, variables: Any) -> Any: ...
     def read_value(self, variables: Any) -> Any:

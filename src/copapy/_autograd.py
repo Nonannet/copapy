@@ -4,16 +4,17 @@ from . import value, vector, tensor
 import copapy.backend as cpb
 from typing import Any, Sequence, overload
 import copapy as cp
-from ._arrays import array
-from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, ArrayPack, ArrayElement, HeadNode, add_op
+from ._arrays import array, _add_array_op
+from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, ArrayPack, ArrayElement, HeadNode, Constant, add_op, value_from_number
 from ._linalg import solve_arrays, inv_array
 from ._interp import get_table_delta
+from ._fft import _fft_op, _IMAG, _HERMITIAN, _FOLD, _PACKED
 
 # Operations with a derivative of 0 (integer results)
 _ZERO_GRAD_OPS = ('ge', 'gt', 'eq', 'ne', 'floordiv', 'floordivc', 'lshift', 'rshift', 'bwand', 'bwor', 'bwxor', 'int', 'bool', 'byte', 'sign', 'argsort', 'gtabs')
 
 # Array operations without a derivative rule
-_UNSUPPORTED_ARRAY_OPS = ('copy32', 'copy8', 'sort', 'conv2d', 'maxpool2d', 'avgpool2d')
+_UNSUPPORTED_ARRAY_OPS = ('copy8', 'sort', 'conv2d', 'maxpool2d', 'avgpool2d')
 
 
 def _resolve(net: Net) -> Net:
@@ -38,6 +39,56 @@ def _const_ints(net: Net) -> tuple[int, ...]:
     return tuple(int(v) for v in (source.values if isinstance(source, ArrayConst) else (source.value,)))
 
 
+def _zero_elements(arr: array[Any], start: int, stop: int) -> bool:
+    """True if the elements start to stop of the array are constant zeros"""
+    source = arr.net.source
+    if isinstance(source, ArrayConst):
+        return all(v == 0 for v in source.values[start:stop])
+    if isinstance(source, ArrayPack):
+        return all(isinstance(net.source, Constant) and net.source.value == 0 for net in source.args[start:stop])
+    return False
+
+
+def _svd_grad(out: array[Any], g: array[Any], m: int, n: int) -> array[Any]:
+    """Gradient of the matrix decomposed by the svd stencil (J. Townsend,
+    Differentiating the Singular Value Decomposition, 2016)
+
+    Arguments:
+        out: Result of the svd stencil: u (m x k), s (k) and vh (k x n) packed
+        g: Gradient of out
+    """
+    def mm(x: array[Any], y: array[Any]) -> array[Any]:
+        ret = x._matmul(y)  # 2D operands: always an array
+        assert isinstance(ret, array)
+        return ret
+
+    k = min(m, n)
+    mk, size = m * k, m * k + k + k * n
+    u, s, vh = out[0:mk].reshape(m, k), out[mk:mk + k], out[mk + k:size].reshape(k, n)
+    g_s = g[mk:mk + k].reshape(1, k)
+    if _zero_elements(g, 0, mk) and _zero_elements(g, mk + k, size):
+        # Only singular values are used: defined also for equal singular values
+        return mm(u * g_s, vh)
+
+    g_u, g_vh = g[0:mk].reshape(m, k), g[mk + k:size].reshape(k, n)
+    v, g_v = vh.T, g_vh.T
+    s2 = s * s
+    diff = s2.reshape(1, k) - s2.reshape(k, 1)  # s_j^2 - s_i^2
+    nonzero = diff != 0
+    f = nonzero / (diff + (1 - nonzero))  # 1 / (s_j^2 - s_i^2), 0 on the diagonal
+    eye = array([[float(i == j) for j in range(k)] for i in range(k)], 'float')
+    j_u = f * (mm(u.T, g_u) - mm(g_u.T, u))
+    j_v = f * (mm(vh, g_v) - mm(g_vh, v))
+    inner = j_u * s.reshape(1, k) + eye * g_s + s.reshape(k, 1) * j_v
+    ret = mm(mm(u, inner), vh)
+    inv_s = (1.0 / s).reshape(1, k)
+    if m > k:
+        ret = ret + mm((g_u - mm(u, mm(u.T, g_u))) * inv_s, vh)
+    if n > k:
+        ret = ret + mm(u * inv_s, g_vh - mm(mm(g_vh, v), vh))
+    return ret
+
+
 @overload
 def grad(x: Any, y: value[Any]) -> unifloat: ...
 @overload
@@ -55,9 +106,10 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
     and y might be a scalar, a list of scalars, a vector, matrix or array. It
     uses automatic differentiation in reverse-mode.
 
-    Element-wise array operations, sum, min, max, dot and matrix products
-    are differentiated by array operations. Convolutions, pooling, sorting
-    and strided copies (transposing, slicing, broadcasting) are not supported.
+    Element-wise array operations, sum, min, max, dot, matrix products,
+    Fourier transforms and strided copies (transposing, slicing,
+    broadcasting) are differentiated by array operations. Convolutions,
+    pooling and sorting are not supported.
 
     Arguments:
         x: Value to return derivative of
@@ -196,6 +248,45 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
             (n,) = _const_ints(node.args[1])
             assert out_net is not None
             add_grad(a, inv_array(a.reshape(n, n).T) * (value(out_net) * g))
+
+        elif opn == 'svd':
+            m, n, _ = _const_ints(node.args[1])
+            assert isinstance(out_net, ArrayNet)
+            add_grad(a, _svd_grad(array._from_net(out_net, (out_net.length,)), g, m, n))
+
+        elif opn == 'fft':
+            # Linear transform y = s F x: the gradient of x is s F^H g, the transform in the
+            # opposite direction (conjugated twiddle factors) of the packed gradient. The
+            # adjoint of the hermitian input is the folded output and vice versa, the
+            # adjoint of the zero padding is the truncation to the m input elements.
+            n, m, flags, batch = _const_ints(node.args[3])[:4]
+            table = node.args[2].source
+            assert isinstance(table, ArrayConst)
+            count = (len(table.values) - 1) // 2
+            conj_table = list(table.values[:count]) + [-v for v in table.values[count:2 * count]] + [table.values[-1]]
+            adj_flags = _IMAG | _PACKED | (_HERMITIAN if flags & _FOLD else 0) | (_FOLD if flags & _HERMITIAN else 0)
+            adj = _fft_op(g, None, n, n, batch, adj_flags, conj_table)
+            if flags & _PACKED:
+                add_grad(a, adj[:, :, :m])
+            else:
+                add_grad(a, adj[0, :, :m])
+                if flags & _IMAG:
+                    add_grad(b, adj[1, :, :m])
+
+        elif opn == 'copy32':
+            # The gradient is added at the positions the elements were copied from
+            assert isinstance(args[0], ArrayNet)
+            length = args[0].length
+            scatter = _add_array_op('scatteradd_floatarr', [g.net, node.args[1], value_from_number(length).net], length)
+            assert isinstance(scatter.result, ArrayNet)
+            add_grad(a, array._from_net(scatter.result, (length,)))
+
+        elif opn == 'scatteradd':
+            # Adjoint of the strided copy that was scattered back
+            assert isinstance(args[0], ArrayNet)
+            copy = _add_array_op('copy32_arr', [g.net, node.args[1]], args[0].length, 'float')
+            assert isinstance(copy.result, ArrayNet)
+            add_grad(a, array._from_net(copy.result, (args[0].length,)))
 
         elif opn in ('lerp', 'bsearch'):
             # a is the table (lerp) or the grid (bsearch), b the position

@@ -8,11 +8,16 @@ import copapy as cp
 from ._helper_types import TNum
 
 NumLike: TypeAlias = 'value[int] | value[float] | int | float'
-unifloat: TypeAlias = 'value[float] | float'
-uniint: TypeAlias = 'value[int] | int'
+"""An int or float number or a copapy value of type int or float"""
 
-TCPNum = TypeVar("TCPNum", bound='value[Any]')
-TVarNumb: TypeAlias = 'value[Any] | int | float'
+unifloat: TypeAlias = 'value[float] | float'
+"""A float number or a copapy value of type float"""
+
+uniint: TypeAlias = 'value[int] | int'
+"""An int number or a copapy value of type int"""
+
+AnyNumLike: TypeAlias = 'value[Any] | int | float'
+"""An int or float number or a copapy value of any type (incl. bool)"""
 
 stencil_cache: dict[tuple[str, str], stencil_database] = {}
 
@@ -141,7 +146,7 @@ class value(Generic[TNum]):
         return f"{'name:' + names[0] if names else 'h:' + str(hash(self.net.source))[-5:]}"
 
     @overload
-    def __add__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __add__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __add__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -149,9 +154,9 @@ class value(Generic[TNum]):
     @overload
     def __add__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __add__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
+    def __add__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
     @scalar_op
-    def __add__(self, other: TVarNumb) -> Any:
+    def __add__(self, other: AnyNumLike) -> Any:
         if not isinstance(other, value) and other == 0:
             return self
         return add_op('add', [self, other], True)
@@ -167,7 +172,7 @@ class value(Generic[TNum]):
         return self + other
 
     @overload
-    def __sub__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __sub__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __sub__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -175,9 +180,9 @@ class value(Generic[TNum]):
     @overload
     def __sub__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __sub__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
+    def __sub__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
     @scalar_op
-    def __sub__(self, other: TVarNumb) -> Any:
+    def __sub__(self, other: AnyNumLike) -> Any:
         if isinstance(other, int | float) and other == 0:
             return self
         return add_op('sub', [self, other])
@@ -193,7 +198,7 @@ class value(Generic[TNum]):
         return add_op('sub', [other, self])
 
     @overload
-    def __mul__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __mul__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __mul__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -201,9 +206,9 @@ class value(Generic[TNum]):
     @overload
     def __mul__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __mul__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
+    def __mul__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
     @scalar_op
-    def __mul__(self, other: TVarNumb) -> Any:
+    def __mul__(self, other: AnyNumLike) -> Any:
         if self.dtype == 'float' and isinstance(other, int):
             other = float(other)  # Prevent runtime conversion of consts; TODO: add this for other operations
         if not isinstance(other, value):
@@ -234,7 +239,7 @@ class value(Generic[TNum]):
         return add_op('div', [other, self])
 
     @overload
-    def __floordiv__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __floordiv__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __floordiv__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -242,9 +247,9 @@ class value(Generic[TNum]):
     @overload
     def __floordiv__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __floordiv__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
+    def __floordiv__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
     @scalar_op
-    def __floordiv__(self, other: TVarNumb) -> Any:
+    def __floordiv__(self, other: AnyNumLike) -> Any:
         return int_div_op('floordiv', self, other)
 
     @overload
@@ -272,31 +277,31 @@ class value(Generic[TNum]):
         return add_op('bwxor', [self, -1], True)
 
     @scalar_op
-    def __gt__(self, other: TVarNumb) -> 'value[int]':
+    def __gt__(self, other: AnyNumLike) -> 'value[int]':
         return add_op('gt', [self, other], dtype='bool')
 
     @scalar_op
-    def __lt__(self, other: TVarNumb) -> 'value[int]':
+    def __lt__(self, other: AnyNumLike) -> 'value[int]':
         return add_op('gt', [other, self], dtype='bool')
 
     @scalar_op
-    def __ge__(self, other: TVarNumb) -> 'value[int]':
+    def __ge__(self, other: AnyNumLike) -> 'value[int]':
         return add_op('ge', [self, other], dtype='bool')
 
     @scalar_op
-    def __le__(self, other: TVarNumb) -> 'value[int]':
+    def __le__(self, other: AnyNumLike) -> 'value[int]':
         return add_op('ge', [other, self], dtype='bool')
 
     @scalar_op
-    def __eq__(self, other: TVarNumb) -> 'value[int]':  # type: ignore
+    def __eq__(self, other: AnyNumLike) -> 'value[int]':  # type: ignore
         return add_op('eq', [self, other], True, dtype='bool')
 
     @scalar_op
-    def __ne__(self, other: TVarNumb) -> 'value[int]':  # type: ignore
+    def __ne__(self, other: AnyNumLike) -> 'value[int]':  # type: ignore
         return add_op('ne', [self, other], True, dtype='bool')
 
     @overload
-    def __mod__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __mod__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __mod__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -304,9 +309,9 @@ class value(Generic[TNum]):
     @overload
     def __mod__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __mod__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
+    def __mod__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
     @scalar_op
-    def __mod__(self, other: TVarNumb) -> Any:
+    def __mod__(self, other: AnyNumLike) -> Any:
         return int_div_op('mod', self, other)
 
     @overload
@@ -320,7 +325,7 @@ class value(Generic[TNum]):
         return int_div_op('mod', other, self)
 
     @overload
-    def __pow__(self: 'value[TNum]', other: 'value[TNum] | TNum') -> 'value[TNum]': ...
+    def __pow__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
     @overload
     def __pow__(self: 'value[int]', other: uniint) -> 'value[int]': ...
     @overload
@@ -328,8 +333,8 @@ class value(Generic[TNum]):
     @overload
     def __pow__(self: 'value[float]', other: NumLike) -> 'value[float]': ...
     @overload
-    def __pow__(self, other: TVarNumb) -> 'value[float] | value[int]': ...
-    def __pow__(self, other: TVarNumb) -> Any:
+    def __pow__(self, other: AnyNumLike) -> 'value[float] | value[int]': ...
+    def __pow__(self, other: AnyNumLike) -> Any:
         return cp.pow(self, other)
 
     @overload
@@ -384,6 +389,10 @@ class value(Generic[TNum]):
     @scalar_op
     def __rxor__(self, other: uniint) -> 'value[int]':
         return add_op('bwxor', [other, self], True, dtype=_logic_dtype(self, other))
+
+
+uni: TypeAlias = TNum | value[TNum]
+"""A number or a copapy value of the same type, e.g. uni[float]"""
 
 
 class ComplexType:
@@ -622,7 +631,7 @@ def to_float(val: value[Any]) -> value[float]:
     return add_op('float', [val])
 
 
-def int_div_op(op: str, a: value[Any] | int | float, b: value[Any] | int | float) -> value[Any]:
+def int_div_op(op: str, a: AnyNumLike, b: AnyNumLike) -> value[Any]:
     """Floor division ('floordiv') or modulo ('mod') rounded towards -inf like
     in Python. For int operands with a divisor known at trace time (a number
     or an anonymous constant) a division by zero raises ZeroDivisionError
@@ -661,7 +670,7 @@ def int_div_op(op: str, a: value[Any] | int | float, b: value[Any] | int | float
     return add_op('floordivc', [a_val, d])
 
 
-def add_op(op: str, args: list[value[Any] | int | float], commutative: bool = False, dtype: str | None = None) -> value[Any]:
+def add_op(op: str, args: list[AnyNumLike], commutative: bool = False, dtype: str | None = None) -> value[Any]:
     arg_values = [a if isinstance(a, value) else value_from_number(a) for a in args]
     arg_dtypes = [a.dtype for a in arg_values]
 

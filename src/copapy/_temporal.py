@@ -17,7 +17,7 @@ delayed time constant, which is zero at the first run, instead of masking.
 """
 import math
 from typing import Any, Callable, Sequence, TypeVar, overload
-from ._basic_types import value, Net, Delay, TimeStep, transl_type, value_from_number, to_float, unifloat
+from ._basic_types import value, Net, Delay, TimeStep, transl_type, value_from_number, to_float, unifloat, uniint, AnyNumLike
 from ._arrays import array, ArrayType, _flatten
 from ._vectors import vector, cross
 from ._tensors import tensor
@@ -25,7 +25,7 @@ from ._quaternion import quaternion
 from ._math import sqrt, atan2, maximum
 from ._flow import iif
 from ._complex import cxvalue, cxtensor
-from ._helper_types import U
+from ._helper_types import U, BinOp
 
 T = TypeVar("T", bound='value[Any] | ArrayType[Any] | tuple[Any, ...] | list[Any] | int | float')
 
@@ -61,7 +61,7 @@ def _init_values(init: Any, x: ArrayType[Any]) -> list[Any]:
     return values
 
 
-def delay_value(x: value[Any] | int | float, init: Any) -> value[Any]:
+def delay_value(x: AnyNumLike, init: Any) -> value[Any]:
     xv = x if isinstance(x, value) else value_from_number(x)
     node = Delay(_initial(init, xv.dtype), xv.net)
     return value(Net(node.dtype, node), xv.dtype)
@@ -122,7 +122,7 @@ def _complex_init(init: Any) -> complex:
     return complex(init)
 
 
-def _map_part(part: unifloat, init: float, func: Callable[[Any, Any], Any]) -> unifloat:
+def _map_part(part: unifloat, init: float, func: BinOp) -> unifloat:
     """Applies func to a part of a cxvalue. A constant part with the same
     initial value never changes: it stays a constant (e.g. the zero
     imaginary part of a real number)"""
@@ -132,7 +132,7 @@ def _map_part(part: unifloat, init: float, func: Callable[[Any, Any], Any]) -> u
     return ret
 
 
-def _map_init(x: Any, init: Any, func: Callable[[Any, Any], Any]) -> Any:
+def _map_init(x: Any, init: Any, func: BinOp) -> Any:
     """Applies func to each scalar of x and its initial value"""
     if isinstance(x, value | int | float):
         return func(x, init)
@@ -268,7 +268,7 @@ def _check_frame(frame: str) -> bool:
 
 
 @overload
-def integrate(x: 'unifloat | value[int] | int', init: float = 0.0, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> value[float]: ...
+def integrate(x: 'unifloat | uniint', init: float = 0.0, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> value[float]: ...
 @overload
 def integrate(x: vector[Any], init: Any = 0.0, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> vector[float]: ...
 @overload
@@ -310,7 +310,7 @@ def integrate(x: Any, init: Any = 0.0, method: str = 'trapezoid', dt: 'unifloat 
 
 
 @overload
-def rate(x: 'unifloat | value[int] | int', dt: 'unifloat | None' = None) -> value[float]: ...
+def rate(x: 'unifloat | uniint', dt: 'unifloat | None' = None) -> value[float]: ...
 @overload
 def rate(x: vector[Any], dt: 'unifloat | None' = None) -> vector[float]: ...
 @overload

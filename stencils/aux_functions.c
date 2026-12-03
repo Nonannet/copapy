@@ -81,6 +81,24 @@ KERNEL void aux_arr_copy8(const byte *restrict a, byte *restrict o, const int *r
 
 #undef STRIDED_COPY
 
+// Gradient of the strided copy of float elements (aux_arr_copy32): the elements
+// of g are added to the n elements of o at the positions they were copied from,
+// all other elements are 0. Broadcasted elements (stride 0) are summed up.
+// Parameters p like for aux_arr_copy32.
+KERNEL void aux_arr_scatteradd_float(const float *restrict g, float *restrict o, const int *restrict p, int n) {
+    for (int i = 0; i < n; i++) o[i] = 0.0f;
+    float *d = o + p[0];
+    int n0 = p[1], n1 = p[2], n2 = p[3], n3 = p[4];
+    int s0 = p[5], s1 = p[6], s2 = p[7], s3 = p[8];
+    for (int i0 = 0; i0 < n0; i0++)
+        for (int i1 = 0; i1 < n1; i1++)
+            for (int i2 = 0; i2 < n2; i2++) {
+                float *r = d + i0 * s0 + i1 * s1 + i2 * s2;
+                for (int i3 = 0; i3 < n3; i3++) r[i3 * s3] += g[i3];
+                g += n3;
+            }
+}
+
 // Copy of the ring buffer a of n 32 bit elements starting at the element
 // s (0 <= s < n): o[i] = a[(s + i) % n], as two contiguous copies
 KERNEL void aux_arr_roll32(const int *restrict a, int *restrict o, int s, int n) {
@@ -202,6 +220,307 @@ KERNEL float aux_arr_det_float(const float *restrict a, float *restrict w, int n
         }
     }
     return det.f;
+}
+
+// x if all bits of the int mask m are set, y if no bit is set (exact, an inf
+// or nan in the operand that is not selected has no effect)
+static inline float select_float(int m, float x, float y) {
+    union { float f; int i; } a = {x}, b = {y}, r;
+    r.i = (a.i & m) | (b.i & ~m);
+    return r.f;
+}
+
+// Singular value decomposition a = u diag(s) vh of a row-major m x n matrix a by
+// the one-sided Jacobi method (Hestenes) with a fixed number of sweeps, without
+// data dependent branches: the execution time only depends on the size.
+//
+// The columns of b = a (m >= n) or b = a^T (m < n), r x k with r = max(m, n) and
+// k = min(m, n), are rotated pairwise until they are orthogonal. The rotations
+// accumulate to v: b = u_b diag(s) v^T with s the column norms. For a wide matrix
+// a = v diag(s) u_b^T, u and vh are swapped. Each rotation puts the column with
+// the larger norm first, a final sort orders the singular values descending.
+//
+// The matrix is scaled by a power of 2 (exact) to a largest magnitude of 1 to 2:
+// the squared column norms neither overflow nor underflow for any finite input.
+// Columns of u_b for singular values <= r * eps * s[0] (rank deficient matrices)
+// are not defined by b: they are completed by the unit vector with the largest
+// part orthogonal to the previous columns. All columns are orthogonalized (two
+// Gram-Schmidt passes), u and vh are orthonormal also for singular matrices.
+//
+// Arguments:
+//     o: Result u (m x k), s (k) and vh (k x n), row-major
+//     w: Work memory of k * r + k * k floats
+//     p: Parameters m, n and the number of sweeps
+KERNEL void aux_arr_svd_float(const float *restrict a, float *restrict o, float *restrict w, const int *restrict p) {
+    int m = p[0], n = p[1], sweeps = p[2];
+    int tall = m >= n;
+    int r = tall ? m : n, k = tall ? n : m;
+    int sr = tall ? n : 1, sc = tall ? 1 : n;  // b[i][j] = a[i * sr + j * sc]
+    float *b = w;          // k columns of b with r elements
+    float *v = w + k * r;  // k columns of v with k elements
+    float *s = o + m * k;
+
+    // Exact scaling by 2^(127 - e) for a largest magnitude of 2^(e - 127) * 1.x
+    union { float f; unsigned int u; } amax = {0.0f}, scale, unscale;
+    for (int i = 0; i < m * n; i++) amax.f = select_float(-(fabsf(a[i]) > amax.f), fabsf(a[i]), amax.f);
+    int e = (int)(amax.u >> 23);  // Sign bit is 0
+    e = e < 2 ? 2 : e > 253 ? 253 : e;
+    scale.u = (unsigned int)(254 - e) << 23;
+    unscale.u = (unsigned int)e << 23;
+
+    for (int j = 0; j < k; j++) {
+        for (int i = 0; i < r; i++) b[j * r + i] = a[i * sr + j * sc] * scale.f;
+        for (int i = 0; i < k; i++) v[j * k + i] = (float)(i == j);
+    }
+
+    for (int sweep = 0; sweep < sweeps; sweep++) {
+        for (int pi = 0; pi < k - 1; pi++) {
+            for (int qi = pi + 1; qi < k; qi++) {
+                float *restrict bp = b + pi * r, *restrict bq = b + qi * r;
+                float *restrict vp = v + pi * k, *restrict vq = v + qi * k;
+                float alpha = 0.0f, beta = 0.0f, gamma = 0.0f;
+                for (int i = 0; i < r; i++) {
+                    alpha += bp[i] * bp[i];
+                    beta += bq[i] * bq[i];
+                    gamma += bp[i] * bq[i];
+                }
+                // tan of the rotation angle t = sign(z) / (|z| + sqrt(1 + z^2)) with
+                // z = (beta - alpha) / (2 gamma), without a division by gamma: t = 0
+                // for gamma = 0 (orthogonal columns), t = +-1 for alpha = beta
+                float d = beta - alpha;
+                float den = fabsf(d) + sqrtf(d * d + 4.0f * gamma * gamma);
+                den += (float)(den == 0.0f);
+                float t = 2.0f * gamma * copysignf(1.0f, d) / den;
+                float c = 1.0f / sqrtf(1.0f + t * t);
+                float sn = c * t;
+                // Norms after the rotation: alpha - t gamma and beta + t gamma,
+                // swap the new columns if the second one is larger
+                int sw = -((alpha - t * gamma) < (beta + t * gamma)); VALUE_BARRIER(sw);
+                float c1 = select_float(sw, sn, c), s1 = select_float(sw, c, -sn);
+                float c2 = select_float(sw, c, sn), s2 = select_float(sw, -sn, c);
+                for (int i = 0; i < r; i++) {
+                    float x = bp[i], y = bq[i];
+                    bp[i] = c1 * x + s1 * y;
+                    bq[i] = c2 * x + s2 * y;
+                }
+                for (int i = 0; i < k; i++) {
+                    float x = vp[i], y = vq[i];
+                    vp[i] = c1 * x + s1 * y;
+                    vq[i] = c2 * x + s2 * y;
+                }
+            }
+        }
+    }
+
+    // Singular values sorted descending: selection sort, swaps of the columns
+    for (int j = 0; j < k; j++) {
+        float acc = 0.0f;
+        for (int i = 0; i < r; i++) acc += b[j * r + i] * b[j * r + i];
+        s[j] = sqrtf(acc);
+    }
+    for (int j = 0; j < k; j++) {
+        int pv = j;
+        for (int i = j + 1; i < k; i++) {
+            int msk = -(s[i] > s[pv]); VALUE_BARRIER(msk);
+            pv = (i & msk) | (pv & ~msk);
+        }
+        float t = s[j]; s[j] = s[pv]; s[pv] = t;
+        float *bj = b + j * r, *bv = b + pv * r, *vj = v + j * k, *vv = v + pv * k;
+        for (int i = 0; i < r; i++) { float x = bj[i]; bj[i] = bv[i]; bv[i] = x; }
+        for (int i = 0; i < k; i++) { float x = vj[i]; vj[i] = vv[i]; vv[i] = x; }
+    }
+
+    // Columns of u_b: normalized columns of b or completed for singular values
+    // close to zero, orthogonalized against the previous columns
+    float tol = s[0] * (float)r * 1.1920929e-7f;
+    for (int j = 0; j < k; j++) {
+        float *restrict bj = b + j * r;
+        int keep = -(s[j] > tol); VALUE_BARRIER(keep);
+        int best_i = 0;
+        float best = -1.0f;
+        for (int i = 0; i < r; i++) {
+            float res = 1.0f;  // Squared norm of the unit vector i orthogonal to the previous columns
+            for (int l = 0; l < j; l++) res -= b[l * r + i] * b[l * r + i];
+            int msk = -(res > best); VALUE_BARRIER(msk);
+            best_i = (i & msk) | (best_i & ~msk);
+            best = select_float(msk, res, best);
+        }
+        float inv = 1.0f / s[j];  // inf for s[j] = 0, not selected then
+        for (int i = 0; i < r; i++) bj[i] = select_float(keep, bj[i] * inv, (float)(i == best_i));
+        for (int pass = 0; pass < 2; pass++) {
+            for (int l = 0; l < j; l++) {
+                const float *bl = b + l * r;
+                float dl = 0.0f;
+                for (int i = 0; i < r; i++) dl += bl[i] * bj[i];
+                for (int i = 0; i < r; i++) bj[i] -= dl * bl[i];
+            }
+        }
+        float acc = 0.0f;
+        for (int i = 0; i < r; i++) acc += bj[i] * bj[i];
+        float nrm = 1.0f / sqrtf(acc);
+        for (int i = 0; i < r; i++) bj[i] *= nrm;
+    }
+
+    for (int j = 0; j < k; j++) s[j] *= unscale.f;
+
+    // u: m x k, vh: k x n
+    float *vh = s + k;
+    for (int i = 0; i < m; i++)
+        for (int j = 0; j < k; j++) o[i * k + j] = tall ? b[j * r + i] : v[j * k + i];
+    for (int j = 0; j < k; j++)
+        for (int i = 0; i < n; i++) vh[j * n + i] = tall ? v[j * k + i] : b[j * r + i];
+}
+
+// Discrete Fourier transform of batch rows of n complex elements: the iterative
+// radix-2 FFT for n a power of 2, otherwise the direct sum (n^2 operations).
+// There are no data dependent branches: the execution time only depends on the
+// parameters.
+//
+// Row b of the input x_j (j < n) is read from m elements at re + b * m and
+// im + b * m, the elements j >= m are 0 (zero padding). With the hermitian flag
+// the elements j > n / 2 are the conjugates of the elements n - j: the input
+// of an inverse real FFT, only the frequencies 0 to n / 2 are read.
+//
+// X_k = scale * sum_j x_j * w_n^(j k) with w_n = cos(2 pi / n) -+ i sin(2 pi / n)
+// (- forward, + inverse). The table t holds the real parts tc and then the
+// imaginary parts ts of L twiddle factors, followed by the scale:
+//   n a power of 2: L = n - 1, the factors w_len^k (k < len / 2) of each stage
+//     of sub-transforms of len = 2, 4, ..., n elements are stored contiguously
+//     at the offset len / 2 - 1 (vector loads in the butterfly loop)
+//   other n: L = n, the factors w_n^l for l < n
+//
+// With the fold flag X_k + conj(X_(n-k)) is written for 0 < k < n - k: the
+// adjoint of the hermitian input. The elements k > n / 2 are then undefined.
+//
+// Arguments:
+//     re, im: Real and imaginary parts of the input, im is only read with the imag flag
+//     o: Result: batch rows of n real parts followed by batch rows of n imaginary parts
+//     t: Twiddle factors and the scale (2 L + 1 floats)
+//     p: Parameters n, m, flags and batch, for n a power of 2 followed by the
+//        bit-reversed indices of 0 to n - 1. Flags: 1 imaginary part, 2 hermitian
+//        input, 4 fold, 8 the imaginary part is stored after the real part (im = re + batch * m)
+KERNEL void aux_arr_fft_float(const float *re, const float *im, float *restrict o, const float *restrict t, const int *restrict p) {
+    int n = p[0], m = p[1], flags = p[2], batch = p[3];
+    int has_im = flags & 1, herm = flags & 2, fold = flags & 4;
+    im = (flags & 8) ? re + batch * m : has_im ? im : re;
+    int half = n >> 1;
+    int pow2 = (n & (n - 1)) == 0;
+    int len_t = pow2 ? n - 1 : n;
+    const float *tc = t, *ts = t + len_t;
+    const int *rev = p + 4;
+    float scale = t[2 * len_t];
+
+    for (int b = 0; b < batch; b++) {
+        const float *xr = re + b * m, *xi = im + b * m;
+        float *restrict yr = o + b * n;
+        float *restrict yi = o + (batch + b) * n;
+
+        if (pow2) {
+            // Input in bit-reversed order: element j is x_rev[j] (the bit reversal is
+            // its own inverse), a gather with a contiguous store
+            if (!herm && m == n) {
+                if (has_im) {
+                    for (int j = 0; j < n; j++) {
+                        int src = rev[j];
+                        yr[j] = xr[src];
+                        yi[j] = xi[src];
+                    }
+                } else {
+                    for (int j = 0; j < n; j++) {
+                        yr[j] = xr[rev[j]];
+                        yi[j] = 0.0f;
+                    }
+                }
+            } else {
+                for (int j = 0; j < n; j++) {
+                    int r = rev[j];
+                    int mir = herm && r > half;
+                    int src = mir ? n - r : r;
+                    float vr = 0.0f, vi = 0.0f;
+                    if (src < m) {
+                        vr = xr[src];
+                        if (has_im) vi = xi[src];
+                    }
+                    yr[j] = vr;
+                    yi[j] = mir ? -vi : vi;
+                }
+            }
+
+            // Stage of len = 2: twiddle factor 1
+            for (int i = 0; i + 1 < n; i += 2) {
+                float ar = yr[i], ai = yi[i], cr = yr[i + 1], ci = yi[i + 1];
+                yr[i] = ar + cr;
+                yi[i] = ai + ci;
+                yr[i + 1] = ar - cr;
+                yi[i + 1] = ai - ci;
+            }
+            // Stage of len = 4: twiddle factors 1 and -+i (ts[2] = -+1)
+            if (n >= 4) {
+                float s = ts[2];
+                for (int i = 0; i < n; i += 4) {
+                    float ar = yr[i], ai = yi[i], cr = yr[i + 2], ci = yi[i + 2];
+                    yr[i] = ar + cr;
+                    yi[i] = ai + ci;
+                    yr[i + 2] = ar - cr;
+                    yi[i + 2] = ai - ci;
+                    float br = yr[i + 1], bi = yi[i + 1];
+                    float pr = -yi[i + 3] * s, pi = yr[i + 3] * s;
+                    yr[i + 1] = br + pr;
+                    yi[i + 1] = bi + pi;
+                    yr[i + 3] = br - pr;
+                    yi[i + 3] = bi - pi;
+                }
+            }
+            // Butterflies of the stages with sub-transforms of len = 2 h >= 8 elements
+            for (int h = 4; h < n; h <<= 1) {
+                const float *restrict wc = tc + h - 1, *restrict ws = ts + h - 1;
+                for (int i = 0; i < n; i += 2 * h) {
+                    float *restrict ar = yr + i, *restrict ai = yi + i;
+                    float *restrict cr = yr + i + h, *restrict ci = yi + i + h;
+                    for (int k = 0; k < h; k++) {
+                        float pr = cr[k] * wc[k] - ci[k] * ws[k];
+                        float pi = cr[k] * ws[k] + ci[k] * wc[k];
+                        cr[k] = ar[k] - pr;
+                        ci[k] = ai[k] - pi;
+                        ar[k] += pr;
+                        ai[k] += pi;
+                    }
+                }
+            }
+        } else {
+            for (int k = 0; k < n; k++) {
+                float sr = 0.0f, si = 0.0f;
+                int l = 0;  // j * k modulo n
+                for (int j = 0; j < n; j++) {
+                    int mir = herm && j > half;
+                    int src = mir ? n - j : j;
+                    float vr = 0.0f, vi = 0.0f;
+                    if (src < m) {
+                        vr = xr[src];
+                        if (has_im) vi = xi[src];
+                    }
+                    if (mir) vi = -vi;
+                    sr += vr * tc[l] - vi * ts[l];
+                    si += vr * ts[l] + vi * tc[l];
+                    l += k;
+                    if (l >= n) l -= n;
+                }
+                yr[k] = sr;
+                yi[k] = si;
+            }
+        }
+
+        for (int j = 0; j < n; j++) {
+            yr[j] *= scale;
+            yi[j] *= scale;
+        }
+        if (fold) {
+            for (int k = 1; k <= (n - 1) >> 1; k++) {  // 0 < k < n - k
+                yr[k] += yr[n - k];
+                yi[k] -= yi[n - k];
+            }
+        }
+    }
 }
 
 // Value of the table fp (n >= 2 elements) at the fractional index t by linear

@@ -1,5 +1,6 @@
 # This script generates the source md-files for all classes and functions for the docs
 
+import ast
 import importlib
 import inspect
 import fnmatch
@@ -65,6 +66,68 @@ def write_functions(f: TextIOWrapper, patterns: list[str], module_name: str, tit
                 f2.write('```\n\n')
 
 
+def _type_definitions(module_name: str) -> dict[str, tuple[str, str]]:
+    """Source text of the value and the docstring of each module level
+    assignment of a module"""
+    module = importlib.import_module(module_name)
+    source = inspect.getsource(module)
+    body = ast.parse(source).body
+    defs: dict[str, tuple[str, str]] = {}
+    for i, node in enumerate(body):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+            name, value = node.target.id, node.value
+        elif isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            name, value = node.targets[0].id, node.value
+        else:
+            continue
+        if isinstance(value, ast.Constant) and isinstance(value.value, str):
+            value_text = value.value  # Alias as forward reference string
+        else:
+            value_text = ast.get_source_segment(source, value) or ''
+        doc = ''
+        if i + 1 < len(body):
+            nxt = body[i + 1]
+            if isinstance(nxt, ast.Expr) and isinstance(nxt.value, ast.Constant) and isinstance(nxt.value.value, str):
+                doc = inspect.cleandoc(nxt.value.value)
+        defs[name] = (value_text, doc)
+    return defs
+
+
+def write_types(f: TextIOWrapper, module_name: str, title: str, api_dir: str = 'api') -> None:
+    """Write all types of a typing module (listed in __all__) on one page."""
+    module = importlib.import_module(module_name)
+    page = module_name.rsplit('.', 1)[-1]
+
+    write_dochtree(f, title, [page])
+
+    # Collect the definitions from the private modules the types are imported from
+    package = module_name.rsplit('.', 1)[0]
+    defs: dict[str, tuple[str, str]] = {}
+    for node in ast.parse(inspect.getsource(module)).body:
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module:
+            defs.update(_type_definitions(f'{package}.{node.module}'))
+
+    with open(f'{api_dir}/{page}.md', 'w') as f2:
+        f2.write(f'# {module_name}\n')
+        f2.write('```{eval-rst}\n')
+        f2.write(f'.. automodule:: {module_name}\n\n')
+        for name in module.__all__:
+            obj = getattr(module, name)
+            if inspect.isclass(obj):
+                f2.write(f'.. autoclass:: {module_name}.{name}\n')
+                f2.write('   :no-index:\n\n')
+                continue
+            value_text, doc = defs.get(name, ('', ''))
+            f2.write(f'.. py:data:: {module_name}.{name}\n')
+            if value_text:
+                f2.write(f'   :value: {value_text}\n')
+            f2.write('\n')
+            for line in doc.splitlines():
+                f2.write(f'   {line}\n' if line else '\n')
+            f2.write('\n')
+        f2.write('```\n\n')
+
+
 def write_dochtree(f: TextIOWrapper, title: str, items: list[str]):
     f.write('```{toctree}\n')
     f.write(':maxdepth: 1\n')
@@ -111,13 +174,17 @@ if __name__ == "__main__":
 
         write_functions(f, ['*'], 'copapy', title='Linear algebra functions', path_patterns=['*_linalg*'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.nn', title='ANN functions', path_patterns=['*nn.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.nn', title='ANN functions', path_patterns=['*_nn.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.filters', title='Filter functions', path_patterns=['*filters.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.filters', title='Filter functions', path_patterns=['*_filters.py'], api_dir=api_dir)
 
-        write_functions(f, ['*'], 'copapy.controller', title='Controller functions', path_patterns=['*controller.py'], api_dir=api_dir)
+        write_functions(f, ['*'], 'copapy.windows', title='Window functions', path_patterns=['*_windows.py'], api_dir=api_dir)
 
-        #write_manual(f, ['NumLike'], title='Types')
+        write_functions(f, ['*'], 'copapy.fft', title='Fourier transforms', path_patterns=['*_fft.py'], api_dir=api_dir)
+
+        write_functions(f, ['*'], 'copapy.controller', title='Controller functions', path_patterns=['*_controller.py'], api_dir=api_dir)
+
+        write_types(f, 'copapy.typing', title='Types', api_dir=api_dir)
 
     with open(f'{api_dir}/backend.md', 'w') as f:
         f.write('# Backend\n\n')

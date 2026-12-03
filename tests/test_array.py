@@ -424,12 +424,15 @@ def test_hybrid_code_size() -> None:
     assert size_128 < size_64 * 2.5  # grows only with the packing of x (linear)
 
 
-def test_autograd_array_error() -> None:
-    """Strided copies (transposing) are not differentiable yet"""
+def test_autograd_array_transpose() -> None:
+    """Gradient through the strided copy of a transposed array: d/dx_ij of 2 sum(x_ji x_ij) = 4 x_ji"""
     x = cp.tensor([[cp.value(float(i * 10 + j)) for j in range(10)] for i in range(10)])
     y = ((x * 2.0).T * x).sum()
-    with pytest.raises(NotImplementedError):
-        cp.grad(y, list(x.values))
+    grads = cp.grad(y, list(x.values))
+    tg = cp.Target()
+    tg.compile(*grads)
+    tg.run()
+    assert [tg.read_value(g) for g in grads] == pytest.approx([4.0 * (j * 10 + i) for i in range(10) for j in range(10)])
 
 
 def test_hybrid_values_access_keeps_packed() -> None:

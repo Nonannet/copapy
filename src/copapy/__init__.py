@@ -44,7 +44,7 @@ from ._tensors import tensor, zeros, ones, arange, eye, identity, diagonal, conc
 from ._math import sqrt, abs, sign, sin, cos, tan, tanh, asin, acos, atan, atan2, log, exp, pow, get_42, clamp, minimum, maximum, min, max
 from ._complex import cxvalue, cxtensor
 from ._casts import cast, to_float, to_int, to_bool, to_byte, pack, unpack
-from ._linalg import solve, inv, det, cholesky, solve_triangular, cho_solve
+from ._linalg import solve, inv, det, cholesky, solve_triangular, cho_solve, svd
 from ._interp import interp, lerp
 from ._autograd import grad, jacobian
 from ._tensors import tensor as matrix
@@ -57,10 +57,13 @@ from ._ringbuffer import ringbuffer
 from ._sorting import sort, argsort
 from . import nn
 from . import filters
+from . import windows
+from . import fft
 from . import controller
-from typing import TYPE_CHECKING
+from . import typing
+from typing import TYPE_CHECKING as _TYPE_CHECKING
 
-if TYPE_CHECKING:
+if _TYPE_CHECKING:
     __version__: str
 else:
     try:
@@ -152,6 +155,7 @@ __all__ = [
     "cholesky",
     "solve_triangular",
     "cho_solve",
+    "svd",
     "interp",
     "lerp",
     "eye",
@@ -161,7 +165,10 @@ __all__ = [
     "argsort",
     "nn",
     "filters",
+    "windows",
+    "fft",
     "controller",
+    "typing",
     "jit",
     "map_to_buffer",
     "map_to_numpy"

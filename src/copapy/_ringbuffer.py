@@ -5,7 +5,7 @@ The slot of the current value (index) increases by one each run and wraps
 around at n.
 """
 from typing import Any, Generic, Sequence, TypeVar, cast, overload
-from ._basic_types import value, Net, ArrayDelay, ArrayNet, transl_type, value_from_number, to_float
+from ._basic_types import value, Net, ArrayDelay, ArrayNet, transl_type, value_from_number, to_float, unifloat, uniint
 from ._arrays import array, ArrayType, _add_array_op, _flatten
 from ._vectors import vector
 from ._tensors import tensor
@@ -81,9 +81,9 @@ class ringbuffer(array[TNum], Generic[TNum, TSample]):
             the order of the slots, reading it costs no copy.
     """
     @overload
-    def __init__(self: 'ringbuffer[int, value[int]]', x: 'value[int] | int', n: int, init: Any = 0) -> None: ...
+    def __init__(self: 'ringbuffer[int, value[int]]', x: 'uniint', n: int, init: Any = 0) -> None: ...
     @overload
-    def __init__(self: 'ringbuffer[float, value[float]]', x: 'value[float] | float', n: int, init: Any = 0) -> None: ...
+    def __init__(self: 'ringbuffer[float, value[float]]', x: 'unifloat', n: int, init: Any = 0) -> None: ...
     @overload
     def __init__(self: 'ringbuffer[float, quaternion]', x: quaternion, n: int, init: Any = 0) -> None: ...
     @overload
@@ -153,7 +153,7 @@ class ringbuffer(array[TNum], Generic[TNum, TSample]):
     def __repr__(self) -> str:
         return f"ringbuffer(n={self.n}, shape={self._sample_shape}, dtype={self.dtype})"
 
-    def _slot(self, k: 'int | value[int]') -> 'value[int]':
+    def _slot(self, k: 'uniint') -> 'value[int]':
         """Slot of the value k runs ago"""
         slot = self.index - k
         return slot + iif(slot < 0, self.n, 0)
@@ -191,7 +191,7 @@ class ringbuffer(array[TNum], Generic[TNum, TSample]):
         self._check_1d('sort')
         return self.slots.sort()
 
-    def delay(self, k: 'int | value[int]') -> TSample:
+    def delay(self, k: 'uniint') -> TSample:
         """Value of x k runs ago, read from its slot without a copy of the
         buffer: k = 0 is the current value, k = n - 1 the oldest value in the
         buffer. A value k is limited to 0 to n - 1.

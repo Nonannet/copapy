@@ -9,7 +9,7 @@ Timers count the runs of the task: a duration is rounded to the nearest
 number of periods (dt).
 """
 from typing import Any
-from ._basic_types import value, unifloat, NumLike
+from ._basic_types import value, unifloat, NumLike, uniint
 from ._temporal import delay, feedback, time_constant
 from ._flow import iif
 
@@ -17,7 +17,7 @@ from ._flow import iif
 _EXPIRED = 2 ** 30
 
 
-def truth(x: NumLike) -> 'value[int] | int':
+def truth(x: NumLike) -> 'uniint':
     """x as boolean: a bool value or 0 or 1"""
     if isinstance(x, value):
         return value(x.net, 'bool') if x.dtype == 'bool' else x != 0
@@ -114,7 +114,7 @@ def runs_limit(seconds: unifloat, dt: 'unifloat | None') -> unifloat:
     return time_constant(dt, float(seconds), -1) - 0.5
 
 
-def _timer(cond: 'value[int] | int', seconds: unifloat, dt: 'unifloat | None', expired: bool) -> value[int]:
+def _timer(cond: 'uniint', seconds: unifloat, dt: 'unifloat | None', expired: bool) -> value[int]:
     """True if cond is true since at least seconds"""
     limit = runs_limit(seconds, dt)
     # Runs since cond became true, -1 while false; it stops counting above the limit

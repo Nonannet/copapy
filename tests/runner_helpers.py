@@ -414,6 +414,51 @@ def array_test_values() -> tuple[list[NumLike], list[NumLike]]:
     add(arrays[id(fa)] < fs, [int(p < 1.5) for p in fa])
     add(arrays[id(ia)] <= arrays[id(ib)], [int(p <= q) for p, q in zip(ia, ib)])
 
+    # Singular value decomposition (tall, wide, rank deficient) compared to the
+    # trace-time decomposition in double precision. Singular vectors are only
+    # defined up to their sign: compared are the products u[i][c] * vh[c][j]
+    svd_inputs = ([[2.0, -1.0, 0.5], [0.0, 1.5, 1.0], [1.0, 0.5, -2.0], [0.5, 0.0, 1.0]],
+                  [[1.0, 2.0, 0.0, -1.0], [0.5, -1.5, 2.5, 0.0]],
+                  [[1.0, 2.0], [2.0, 4.0], [-1.0, -2.0]])
+    for mat in svd_inputs:
+        m, n = len(mat), len(mat[0])
+        k = min(m, n)
+        u, s, vh = cp.svd(cp.tensor([[value(x) for x in row] for row in mat]))
+        u_ref, s_ref, vh_ref = cp.svd(cp.tensor(mat))
+        for c in range(k):
+            add(s.values[c], [s_ref.values[c]])
+            if s_ref.values[c] > 1e-3:  # vectors of zero singular values are arbitrary
+                for i in range(m):
+                    for j in range(n):
+                        add(u.values[i * k + c] * vh.values[c * n + j],
+                            [u_ref.values[i * k + c] * vh_ref.values[c * n + j]])
+
+    # Fourier transforms (radix-2 FFT, direct DFT for other lengths, real input,
+    # hermitian input) compared to the trace-time transform in double precision,
+    # and a gradient through the transform (adjoint transform, scatter of the
+    # strided copies)
+    def add_parts(result: Any, ref: Any) -> None:
+        parts = [(result.real, ref.real), (result.imag, ref.imag)] if isinstance(result, cp.cxtensor) else [(result, ref)]
+        for got, expected in parts:
+            for v, r in zip(got.values, expected.values):
+                add(v, [r])
+
+    signal = [[math.sin(1.3 * j + 0.2), math.cos(0.7 * j)] for j in range(8)]
+    for n_fft in (8, 6):
+        sig = cp.cxtensor(cp.tensor([value(p[0]) for p in signal[:n_fft]]), cp.tensor([value(p[1]) for p in signal[:n_fft]]))
+        sig_ref = cp.cxtensor(cp.tensor([p[0] for p in signal[:n_fft]]), cp.tensor([p[1] for p in signal[:n_fft]]))
+        add_parts(cp.fft.fft(sig), cp.fft.fft(sig_ref))
+        add_parts(cp.fft.rfft(sig.real, n_fft + 1), cp.fft.rfft(sig_ref.real, n_fft + 1))
+        add_parts(cp.fft.irfft(sig, n_fft), cp.fft.irfft(sig_ref, n_fft))
+    xs = [value(p[0]) for p in signal]
+    grads = cp.grad((cp.fft.rfft(cp.tensor(xs)).abs2() * [1.0, 0.5, 0.25, 2.0, 1.5]).sum(), xs)
+    spec_ref = cp.fft.fft([p[0] for p in signal])
+    w = [1.0, 0.5, 0.25, 2.0, 1.5, 0.0, 0.0, 0.0]  # Weights of the bins 0 to 4
+    # d/dx_j of sum_k w_k |X_k|^2 = 2 Re(sum_k w_k conj(X_k) e^(-2 pi i j k / 8))
+    for j, g in enumerate(grads):
+        add(g, [2.0 * sum(w[k] * (spec_ref.real.values[k] * math.cos(2 * math.pi * j * k / 8) -
+                                  spec_ref.imag.values[k] * math.sin(2 * math.pi * j * k / 8)) for k in range(8))])
+
     # Ring buffer stencils: in-place write of an element and of a block of
     # elements (runtime index), copy rotated by a runtime start element
     def put(values: list[Any], sample: Any, index: value[int], m: int) -> cp.array[Any]:
