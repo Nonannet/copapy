@@ -31,6 +31,14 @@ RUN wget https://github.com/riscv-collab/riscv-gnu-toolchain/releases/download/2
 
 ENV PATH=/home/riscv/bin:$PATH
 
+# RISC-V toolchain of the Zephyr SDK with picolibc, for the stencils of
+# RV32IMAFC (e.g. ESP32-P4, tools/build_riscv32_picolibc.sh finds it in
+# /opt/zephyr-sdk/gnu)
+RUN wget https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v1.0.1/toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz && \
+    mkdir -p /opt/zephyr-sdk/gnu && \
+    tar -xf toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz -C /opt/zephyr-sdk/gnu && \
+    rm toolchain_gnu_linux-x86_64_riscv64-zephyr-elf.tar.xz
+
 # TriCore cross compiler with newlib, tricore-elf-gdb and qemu-system-tricore
 # (not available as debian package)
 RUN wget https://github.com/NoMore201/tricore-gcc-toolchain/releases/download/11.3.1-20250101/tricore-gcc-11.3.1-20250101-linux.zip && \
