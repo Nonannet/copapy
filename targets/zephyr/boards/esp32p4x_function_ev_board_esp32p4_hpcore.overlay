@@ -1,0 +1,12 @@
+/*
+ * ESP32-P4 (chip revision v3.x): the runner communicates over the console
+ * UART, which is moved from the built-in USB Serial/JTAG controller to
+ * UART0 (USB-UART bridge of the board).
+ */
+
+/ {
+	chosen {
+		zephyr,console = &uart0;
+		zephyr,shell-uart = &uart0;
+	};
+};
