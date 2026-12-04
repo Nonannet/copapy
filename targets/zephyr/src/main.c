@@ -98,7 +98,7 @@ static runmem_t targ;
 static void uart_isr(const struct device *dev, void *user_data) {
     ARG_UNUSED(user_data);
 
-    while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
+    for (uart_irq_update(dev); uart_irq_is_pending(dev); uart_irq_update(dev)) {
         if (uart_irq_rx_ready(dev)) {
             uint8_t *data;
             uint32_t space = ring_buf_put_claim(&rx_ring, &data, CONFIG_COPARUN_RX_RING_SIZE);
