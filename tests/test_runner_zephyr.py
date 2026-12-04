@@ -5,8 +5,9 @@ answers with binary messages (see docs/source/runner_transfer.md).
 By default the runner for the Cortex-M7 board mps2/an500 is run in
 qemu-system-arm, build it with: tools/build_zephyr.sh mps2/an500
 
-To run the tests on a board (e.g. Teensy 4.1) set the environment variable
-COPARUN_SERIAL_PORT to the serial port of its console (requires pyserial).
+To run the tests on a board set the environment variable COPARUN_SERIAL_PORT
+to the serial port of the runner (requires pyserial) and COPARUN_DEVICE to
+the device description in copapy.devices (default: teensy41, e.g. esp32p4).
 """
 import os
 import subprocess
@@ -16,16 +17,18 @@ from typing import Sequence
 
 import pytest
 
+from copapy import devices
 from copapy._serial import (CONTROL_ABORT, CONTROL_RESET, MSG_CONTROL, MSG_DONE, MSG_READY, Connection,
-                            MessageReader, control_frame, frame)
+                            MessageReader, control_frame, frame, open_serial_port)
 from runner_helpers import check_for_qemu, qemu_command, run_runner_test
 
-ARCH = 'armv7mthumb_fpv5'
 RUNNER = 'build/runner/coparun-zephyr-mps2_an500.elf'
 # Path of qemu-system-arm, e.g. from the host tools of the Zephyr SDK
 QEMU = qemu_command(os.environ.get('QEMU_SYSTEM_ARM', 'qemu-system-arm')) + [
     '-M', 'mps2-an500', '-display', 'none', '-monitor', 'none', '-serial', 'stdio', '-no-reboot']
 SERIAL_PORT = os.environ.get('COPARUN_SERIAL_PORT', '')
+DEVICE: devices.Device = getattr(devices, os.environ.get('COPARUN_DEVICE', 'teensy41')) if SERIAL_PORT else devices.mps2_an500
+ARCH = DEVICE.arch
 TOL = 5e-5  # sin and cos of CMSIS-DSP are based on a table with linear interpolation
 TIMEOUT = 120  # s
 FRAME_SIZE = 4096  # CONFIG_COPARUN_MAX_FRAME_SIZE
@@ -88,9 +91,7 @@ def run_zephyr_program(runner: str, path: str, qemu: Sequence[str] = ()) -> str 
     ret = 0
 
     if SERIAL_PORT:
-        import serial  # pyserial
-
-        with serial.Serial(SERIAL_PORT, 115200, timeout=10) as ser:
+        with open_serial_port(SERIAL_PORT, 10) as ser:
             # The board may be in the middle of a command stream of an aborted run
             ser.write(control_frame(CONTROL_ABORT))
             rx = MessageReader(ser, [])

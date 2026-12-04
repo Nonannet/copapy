@@ -53,5 +53,10 @@ teensy41 = Device('teensy41', 'armv7mthumb_fpv5', usb_id=(0x2FE3, 0x0004), mem=(
     MemRegion('OCRAM2', 0x20200000, 0x80000),
     MemRegion('OCRAM', 0x20280000, 0x40000)))
 
+# ESP32-P4 (chip revision v3.x) HP core, RV32IMAFC with single precision FPU,
+# runner on UART0. The board connects UART0 over a generic USB-UART bridge
+# (e.g. CH343), the port must be specified.
+esp32p4 = Device('esp32p4x_function_ev_board', 'riscv32imafc')
+
 # Arm MPS2 board with Cortex-M7, used in qemu (qemu-system-arm -M mps2-an500)
 mps2_an500 = Device('mps2_an500', 'armv7mthumb_fpv5')

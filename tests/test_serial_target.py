@@ -3,8 +3,8 @@
 By default the runner for mps2/an500 is run in qemu-system-arm (see
 test_runner_zephyr.py), build it with: tools/build_zephyr.sh mps2/an500
 
-To run the tests on a Teensy 4.1 set the environment variable
-COPARUN_SERIAL_PORT to the serial port of the runner (requires pyserial).
+To run the tests on a board set the environment variables COPARUN_SERIAL_PORT
+and COPARUN_DEVICE (see test_runner_zephyr.py).
 """
 import os
 import subprocess
@@ -18,13 +18,13 @@ import pytest
 import copapy as cp
 from runner_helpers import check_for_qemu
 from test_tasks import counts
-from test_runner_zephyr import QEMU, RUNNER, SERIAL_PORT, TIMEOUT, PipeConnection
+from test_runner_zephyr import DEVICE, QEMU, RUNNER, SERIAL_PORT, TIMEOUT, PipeConnection
 
 
 @pytest.fixture
 def target() -> Iterator[cp.SerialTarget]:
     if SERIAL_PORT:
-        with cp.SerialTarget(SERIAL_PORT, cp.devices.teensy41) as tg:
+        with cp.SerialTarget(SERIAL_PORT, DEVICE) as tg:
             yield tg
             tg.stop()
         return
