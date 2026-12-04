@@ -2,11 +2,15 @@
 command stream is sent split into frames over the console UART, the runner
 answers with binary messages (see docs/source/runner_transfer.md).
 
-By default the runner for the Cortex-M7 board mps2/an500 is run in
-qemu-system-arm, build it with: tools/build_zephyr.sh mps2/an500
+By default the runners for the boards mps2/an500 (Cortex-M7) and
+mps2/an521/cpu0 (Cortex-M33 as on the RP2350) are run in qemu-system-arm,
+build them with:
+    tools/build_zephyr.sh mps2/an500
+    tools/build_zephyr.sh mps2/an521/cpu0
 
-To run the tests on a board (e.g. Teensy 4.1) set the environment variable
-COPARUN_SERIAL_PORT to the serial port of its console (requires pyserial).
+To run the tests on a board (e.g. Teensy 4.1 or Pico 2) set the environment
+variable COPARUN_SERIAL_PORT to the serial port of its console (requires
+pyserial).
 """
 import os
 import subprocess
@@ -21,11 +25,14 @@ from copapy._serial import (CONTROL_ABORT, CONTROL_RESET, MSG_CONTROL, MSG_DONE,
 from runner_helpers import check_for_qemu, qemu_command, run_runner_test
 
 ARCH = 'armv7mthumb_fpv5'
-RUNNER = 'build/runner/coparun-zephyr-mps2_an500.elf'
-# Path of qemu-system-arm, e.g. from the host tools of the Zephyr SDK
-QEMU = qemu_command(os.environ.get('QEMU_SYSTEM_ARM', 'qemu-system-arm')) + [
-    '-M', 'mps2-an500', '-display', 'none', '-monitor', 'none', '-serial', 'stdio', '-no-reboot']
 SERIAL_PORT = os.environ.get('COPARUN_SERIAL_PORT', '')
+# Zephyr board names (file name of the runner) and qemu machines, the Cortex-M7
+# stencils run on both. The mps2/an521/cpu0 image runs on the single core
+# mps2-an505 (same memory map), only there the Cortex-M33 of qemu has an FPU.
+# On a real board (COPARUN_SERIAL_PORT) the tests run once.
+BOARDS = {'mps2_an500': 'mps2-an500', 'mps2_an521_cpu0': 'mps2-an505'}
+if SERIAL_PORT:
+    BOARDS = dict(list(BOARDS.items())[:1])
 TOL = 5e-5  # sin and cos of CMSIS-DSP are based on a table with linear interpolation
 TIMEOUT = 120  # s
 FRAME_SIZE = 4096  # CONFIG_COPARUN_MAX_FRAME_SIZE
@@ -135,28 +142,41 @@ def run_zephyr_program(runner: str, path: str, qemu: Sequence[str] = ()) -> str 
     return result
 
 
-@pytest.mark.runner
-def test_ops() -> None:
-    run_runner_test('ops', ARCH, RUNNER, QEMU, run=run_zephyr_program)
+def runner_and_qemu(board: str) -> tuple[str, list[str]]:
+    """Path of the runner and qemu command for a board"""
+    # Path of qemu-system-arm, e.g. from the host tools of the Zephyr SDK
+    qemu = qemu_command(os.environ.get('QEMU_SYSTEM_ARM', 'qemu-system-arm')) + [
+        '-M', BOARDS[board], '-display', 'none', '-monitor', 'none', '-serial', 'stdio', '-no-reboot']
+    return f'build/runner/coparun-zephyr-{board}.elf', qemu
 
 
 @pytest.mark.runner
-def test_math() -> None:
-    run_runner_test('math', ARCH, RUNNER, QEMU, TOL, run=run_zephyr_program)
+@pytest.mark.parametrize('board', BOARDS)
+def test_ops(board: str) -> None:
+    run_runner_test('ops', ARCH, *runner_and_qemu(board), run=run_zephyr_program)
 
 
 @pytest.mark.runner
-def test_vector() -> None:
-    run_runner_test('vector', ARCH, RUNNER, QEMU, TOL, run=run_zephyr_program)
+@pytest.mark.parametrize('board', BOARDS)
+def test_math(board: str) -> None:
+    run_runner_test('math', ARCH, *runner_and_qemu(board), TOL, run=run_zephyr_program)
 
 
 @pytest.mark.runner
-def test_array() -> None:
-    run_runner_test('array', ARCH, RUNNER, QEMU, TOL, run=run_zephyr_program)
+@pytest.mark.parametrize('board', BOARDS)
+def test_vector(board: str) -> None:
+    run_runner_test('vector', ARCH, *runner_and_qemu(board), TOL, run=run_zephyr_program)
+
+
+@pytest.mark.runner
+@pytest.mark.parametrize('board', BOARDS)
+def test_array(board: str) -> None:
+    run_runner_test('array', ARCH, *runner_and_qemu(board), TOL, run=run_zephyr_program)
 
 
 if __name__ == "__main__":
-    test_ops()
-    test_math()
-    test_vector()
-    test_array()
+    for b in BOARDS:
+        test_ops(b)
+        test_math(b)
+        test_vector(b)
+        test_array(b)

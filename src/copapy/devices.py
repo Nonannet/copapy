@@ -1,6 +1,5 @@
 """Descriptions of the devices copapy programs can be deployed to with
 SerialTarget"""
-from types import SimpleNamespace as _SimpleNamespace
 
 
 class Device():
@@ -30,6 +29,10 @@ class Device():
 
 # Teensy 4.1 (NXP i.MX RT1062, Cortex-M7), runner on its USB serial port
 teensy41 = Device('teensy41', 'armv7mthumb_fpv5', usb_id=(0x2FE3, 0x0004))
+
+# Raspberry Pi Pico 2 (RP2350, Cortex-M33), runner on its USB serial port. The
+# Cortex-M7 stencils are binary compatible with the Cortex-M33 (FPv5-SP).
+rpi_pico2 = Device('rpi_pico2', 'armv7mthumb_fpv5', usb_id=(0x2FE3, 0x0004))
 
 # Arm MPS2 board with Cortex-M7, used in qemu (qemu-system-arm -M mps2-an500)
 mps2_an500 = Device('mps2_an500', 'armv7mthumb_fpv5')
