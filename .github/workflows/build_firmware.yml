@@ -14,10 +14,22 @@ env:
   ZEPHYR_SDK_DIR: ${{ github.workspace }}/../zephyr-sdk
 
 jobs:
-  build_teensy41:
+  build:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write   # attach the firmware to the release of the tag
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # board: Zephyr board, name: board name in file names,
+          # hal: Zephyr HAL module, image: firmware image for flashing
+          - board: teensy41
+            name: teensy41
+            hal: hal_nxp
+            image: hex
+          - board: rpi_pico2/rp2350a/m33
+            name: rpi_pico2_rp2350a_m33
+            hal: hal_rpi_pico
+            image: uf2
     steps:
       - uses: actions/checkout@v7
 
@@ -35,49 +47,71 @@ jobs:
 
       - name: Cache Zephyr workspace and SDK
         id: cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ${{ env.ZEPHYR_WORKSPACE }}
             ${{ env.ZEPHYR_SDK_DIR }}
-          key: zephyr-${{ env.ZEPHYR_VERSION }}-sdk-${{ env.ZEPHYR_SDK_VERSION }}-cmsis-hal_nxp
+          key: zephyr-${{ env.ZEPHYR_VERSION }}-sdk-${{ env.ZEPHYR_SDK_VERSION }}-cmsis-${{ matrix.hal }}
 
-      # Only the modules the runner needs (Cortex-M and NXP i.MX RT HAL)
+      # Only the modules the runner needs (Cortex-M and the HAL of the board)
       - name: Set up Zephyr workspace
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
           west init -m https://github.com/zephyrproject-rtos/zephyr --mr "$ZEPHYR_VERSION" "$ZEPHYR_WORKSPACE"
           cd "$ZEPHYR_WORKSPACE"
-          west config manifest.project-filter -- '-.*,+cmsis,+cmsis_6,+hal_nxp'
+          west config manifest.project-filter -- '-.*,+cmsis,+cmsis_6,+${{ matrix.hal }}'
           west update --narrow -o=--depth=1
+
+      # Before the SDK installation: west sdk requires patool
+      - name: Install Zephyr Python requirements
+        run: pip install -r "$ZEPHYR_WORKSPACE/zephyr/scripts/requirements-base.txt"
 
       - name: Install Zephyr SDK (ARM toolchain)
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: ${{ env.ZEPHYR_WORKSPACE }}
-        run: west sdk install --version "$ZEPHYR_SDK_VERSION" -b "$ZEPHYR_SDK_DIR" -t arm-zephyr-eabi
+        # Authenticated GitHub API requests, the limit for anonymous requests
+        # is shared with other jobs on the runner IP
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          west sdk install --version "$ZEPHYR_SDK_VERSION" -b "$ZEPHYR_SDK_DIR" -t arm-zephyr-eabi \
+            --personal-access-token "$GITHUB_TOKEN"
 
-      - name: Install Zephyr Python requirements
-        run: pip install -r "$ZEPHYR_WORKSPACE/zephyr/scripts/requirements-base.txt"
-
-      - name: Build runner for Teensy 4.1
+      - name: Build runner for ${{ matrix.board }}
         run: |
           export ZEPHYR_BASE="$ZEPHYR_WORKSPACE/zephyr"
           export ZEPHYR_SDK_INSTALL_DIR="$(echo "$ZEPHYR_SDK_DIR"/zephyr-sdk-*)"
-          bash tools/build_zephyr.sh teensy41
+          bash tools/build_zephyr.sh ${{ matrix.board }}
           mkdir -p firmware
-          cp build/zephyr/teensy41/zephyr/zephyr.hex firmware/coparun-zephyr-teensy41.hex
-          cp build/runner/coparun-zephyr-teensy41.elf firmware/
+          cp build/zephyr/${{ matrix.name }}/zephyr/zephyr.${{ matrix.image }} firmware/coparun-zephyr-${{ matrix.name }}.${{ matrix.image }}
+          cp build/runner/coparun-zephyr-${{ matrix.name }}.elf firmware/
 
       - uses: actions/upload-artifact@v7
         with:
-          name: firmware-teensy41
+          name: firmware-${{ matrix.name }}
           path: firmware/*
+
+  # One job attaches all firmware files, parallel jobs could both try to
+  # create the release
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write   # attach the firmware to the release of the tag
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: firmware-*
+          path: firmware
+          merge-multiple: true
 
       # The release may already exist (created by the stencil release in ci.yml)
       - name: Attach firmware to release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
           if gh release view "$TAG" &>/dev/null; then
