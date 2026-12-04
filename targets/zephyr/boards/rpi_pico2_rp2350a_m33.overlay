@@ -1,0 +1,77 @@
+/*
+ * The runner communicates over USB (CDC ACM), the Zephyr console stays on
+ * UART0 (GP0 and GP1).
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	chosen {
+		coparun,uart = &coparun_cdc_acm_uart;
+	};
+
+	/* I/O channels for copapy (see dts/bindings/copapy,io-channels.yaml),
+	 * named by Pico GPIO numbers. GP0/GP1 are the console. There is no
+	 * quadrature decoder (encoder channel) on the RP2350. */
+	copapy_io {
+		compatible = "copapy,io-channels";
+
+		led {
+			gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp16 {
+			gpios = <&gpio0 16 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp17 {
+			gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp20 {
+			gpios = <&gpio0 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp21 {
+			gpios = <&gpio0 21 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		/* PWM channel n is slice n / 2, output A (even) or B (odd) */
+		pwm14 {
+			pwms = <&pwm 14 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP14, 20 kHz */
+		};
+		pwm15 {
+			pwms = <&pwm 15 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP15 */
+		};
+		a0 {
+			io-channels = <&adc 0>;                  /* GP26 */
+		};
+		a1 {
+			io-channels = <&adc 1>;                  /* GP27 */
+		};
+		a2 {
+			io-channels = <&adc 2>;                  /* GP28 */
+		};
+	};
+};
+
+&zephyr_udc0 {
+	coparun_cdc_acm_uart: coparun_cdc_acm_uart {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};
+
+/* PWM slice 7 (GP14, GP15) at full clock (150 MHz, 7500 steps at 20 kHz).
+ * Replaces the pin configuration of the board (LED on GP25 as PWM). */
+&pwm {
+	status = "okay";
+	pinctrl-0 = <&pwm_ch7_copapy>;
+	pinctrl-names = "default";
+};
+
+&pinctrl {
+	pwm_ch7_copapy: pwm_ch7_copapy {
+		group1 {
+			pinmux = <PWM_7A_P14>, <PWM_7B_P15>;
+		};
+	};
+};

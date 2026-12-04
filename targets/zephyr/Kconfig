@@ -83,3 +83,10 @@ source "Kconfig.zephyr"
 # not declared by the SoC definition of Zephyr
 config SOC_AN500
 	select CPU_HAS_FPU
+
+# mps2/an521/cpu0 is used for testing the Cortex-M33 (RP2350) in qemu with
+# the machine mps2-an505 (same memory map), which has an FPU. The SoC
+# definition only declares it for cpu1.
+config SOC_AN521_CPU0
+	select CPU_HAS_FPU
+	select ARMV8_M_DSP
