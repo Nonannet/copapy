@@ -116,6 +116,32 @@ class MessageReader():
             return header[0], payload
 
 
+def open_serial_port(port: str, timeout: float) -> Any:
+    """Opens the serial port of a runner
+
+    RTS is not asserted: on boards with the auto-reset circuit (USB-UART
+    bridge, RTS drives the reset pin) an asserted RTS resets the
+    chip. Some drivers apply it only with the first write, which resets
+    the runner in the middle of the first command.
+
+    Arguments:
+        port: Name of the serial port, e.g. 'COM16' or '/dev/ttyUSB0'
+        timeout: Read timeout in seconds
+
+    Returns:
+        Opened serial.Serial object
+    """
+    import serial  # pyserial
+
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = 115200
+    ser.timeout = timeout
+    ser.rts = False
+    ser.open()
+    return ser
+
+
 def find_port(device: Device) -> str:
     """Serial port of a device by its USB id (requires pyserial)
 
@@ -162,8 +188,7 @@ class SerialTarget(_TaskTarget):
         self._io_channels: list[IoChannel] = []
         self._owns_connection = connection is None
         if connection is None:
-            import serial  # pyserial
-            connection = serial.Serial(port or find_port(device), 115200, timeout=timeout)
+            connection = open_serial_port(port or find_port(device), timeout)
         self._con: Connection = connection
         self._rx = MessageReader(connection)
         self.output = self._rx.output  # Last lines of output of the runner
