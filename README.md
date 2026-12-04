@@ -349,9 +349,10 @@ Download the latest binaries from GitHub:
 python tools/get_binaries.py
 ```
 
-Build the binaries from source on Linux:
+Or build the binaries from source on Linux. For not having to build the MUSL math libs manually, you might download precompiled object files:
 
 ```bash
+python tools/get_binaries.py
 bash tools/build.sh
 ```
 
