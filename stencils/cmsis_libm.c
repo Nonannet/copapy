@@ -1,6 +1,8 @@
-// Single precision math functions for Cortex-M targets based on CMSIS-DSP.
-// Replaces the corresponding MUSL functions, which use double arithmetic
-// (software emulated on single precision FPUs like FPv4-SP and FPv5-SP).
+// Fast single precision math functions based on CMSIS-DSP for the targets
+// without double precision FPU (MATH=fast in tools/build_stencils.sh, e.g.
+// Cortex-M4, M7, M33 and TriCore). Replaces
+// the corresponding more accurate and slower functions of picolibc. The code
+// is portable C, it is not limited to ARM targets.
 //
 // sin, cos and atan2 are CMSIS-DSP functions (Apache-2.0), exp and log are
 // scalar versions of vexpq_f32 and vlogq_f32 from the ComputeLibrary part of
@@ -8,7 +10,7 @@
 // tan uses the polynomial of tanf from the Cephes Math Library (Copyright
 // 1984, 1987, 1989, 1992 by Stephen L. Moshier).
 //
-// Math functions of the Cortex-M stencils (errors measured by test.c):
+// Math functions of the MCU stencils (errors measured by test.c):
 //
 //   Function        Implementation                              Max. error
 //   --------------  ------------------------------------------  ------------------
@@ -22,7 +24,7 @@
 //                                                               (for |y| <= 6)
 //   tanf            polynomial of the Cephes tanf               3e-7 relative
 //                                                               (for |x| <= 2000)
-//   sqrtf, floorf   MUSL, single precision only                 exact
+//   sqrtf, floorf   picolibc or FPU instruction                 exact
 
 #include <stdint.h>
 #include <math.h>

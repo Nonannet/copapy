@@ -3,7 +3,7 @@
 set -e
 set -v
 
-sh tools/build.sh
+bash tools/build.sh
 
 #objdump -d -j .text src/copapy/obj/stencils_x86_64_O3.o > build/stencils/stencils_x86_64_O3.asm
 

@@ -292,7 +292,7 @@ For more complex operations - where inlining is less useful - stencils call a no
             e: R_X86_64_PLT32    result_float-0x4
 ```
 
-Unlike stencils, non-stencil functions like `sinf` are not stripped and do not need to be tail-call-optimizable. These functions can be provided as C code and compiled together with the stencils or can be object files like in the case of `sinf` compiled from C and assembly code and merged into the stencil object files. Math functions like `sinf` are currently provided by the MUSL C library, with architecture-specific optimizations. For the Cortex-M targets with a single precision FPU most math functions are based on CMSIS-DSP instead, which avoids the software emulated double precision arithmetic of the MUSL functions. 
+Unlike stencils, non-stencil functions like `sinf` are not stripped and do not need to be tail-call-optimizable. These functions can be provided as C code and compiled together with the stencils or can be object files like in the case of `sinf` compiled from C and assembly code and merged into the stencil object files. Math functions like `sinf` are provided by the libm of picolibc, compiled from source with the compiler and the flags of each target (`tools/build_stencils.sh`). For the microcontroller targets without double precision FPU (e.g. Cortex-M4, M7, M33) most math functions are based on CMSIS-DSP instead, which costs precision but gains significant performance (`stencils/cmsis_libm.c`). 
 
 Array operations use the same mechanism. Instead of passing operands in registers, an array stencil accesses its operands and its result in heap memory through placeholder symbols, which are patched to the actual addresses. The loop over the elements is in a non-stencil function shared by all stencils of that operation:
 
@@ -349,11 +349,10 @@ Download the latest binaries from GitHub:
 python tools/get_binaries.py
 ```
 
-Or build the binaries from source on Linux. For not having to build the MUSL math libs manually, you might download precompiled object files:
+Or build the binaries from source on Linux, the sources of the math libraries are fetched automatically. The targets are listed in `tools/build_stencils.sh` (all toolchains are in the image `tools/cross_compiler_unix/Dockerfile`).
 
 ```bash
-python tools/get_binaries.py
-bash tools/build.sh
+bash tools/build.sh x86_64
 ```
 
 Run the tests:

@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - name: Build object files
-        run: bash tools/crosscompile.sh
+        run: bash tools/build_stencils.sh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -24,8 +24,8 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: musl-object-files
-          path: /object_files/*
+          name: libm-licenses
+          path: build/licenses/*
 
   build_wheels:
     if: contains(github.ref, '-beta') == false
@@ -49,18 +49,13 @@ jobs:
           name: stencil-object-files
           path: src/copapy/obj
 
-      - uses: actions/download-artifact@v8
-        with:
-          name: musl-object-files
-          path: /tmp/musl-object-files
-
       # Separate untracked files: modifying the tracked LICENSE would mark the
       # tree as dirty and turn the release version into a dev version
-      - name: Add musl and CMSIS-DSP copyright notices as license files
-        run: |
-          cp /tmp/musl-object-files/COPYRIGHT LICENSE-MUSL.txt
-          cp /tmp/musl-object-files/CMSIS-DSP-LICENSE LICENSE-CMSIS-DSP.txt
-          cp /tmp/musl-object-files/CMSIS-DSP-ComputeLibrary-LICENSE LICENSE-CMSIS-DSP-ComputeLibrary.txt
+      - name: Add picolibc and CMSIS-DSP copyright notices as license files
+        uses: actions/download-artifact@v8
+        with:
+          name: libm-licenses
+          path: .
 
       - name: Set up Python
         uses: actions/setup-python@v7

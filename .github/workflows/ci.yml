@@ -18,7 +18,7 @@ jobs:
         run: bash tools/test_stencil_aux.sh
 
       - name: Build object files
-        run: bash tools/crosscompile.sh
+        run: bash tools/build_stencils.sh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -27,8 +27,8 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: musl-object-files
-          path: /object_files/*
+          name: libm-licenses
+          path: build/licenses/*
 
   build-package-test:
     needs: [build_stencils]
@@ -47,16 +47,11 @@ jobs:
         name: stencil-object-files
         path: src/copapy/obj
 
-    - uses: actions/download-artifact@v8
+    - name: Add picolibc and CMSIS-DSP copyright notices as license files
+      uses: actions/download-artifact@v8
       with:
-        name: musl-object-files
-        path: /tmp/musl-object-files
-
-    - name: Add musl and CMSIS-DSP copyright notices as license files
-      run: |
-        cp /tmp/musl-object-files/COPYRIGHT LICENSE-MUSL.txt
-        cp /tmp/musl-object-files/CMSIS-DSP-LICENSE LICENSE-CMSIS-DSP.txt
-        cp /tmp/musl-object-files/CMSIS-DSP-ComputeLibrary-LICENSE LICENSE-CMSIS-DSP-ComputeLibrary.txt
+        name: libm-licenses
+        path: .
 
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v7
@@ -216,7 +211,7 @@ jobs:
                   -Wshadow -Wstrict-overflow \
                   -o build/runner/coparun src/coparun/runmem.c src/coparun/tasks.c \
                   src/coparun/coparun.c src/coparun/mem_man.c && \
-                  bash tools/test_stencil_variants.sh armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv5"
+                  bash tools/test_stencil_variants.sh armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv5 armv8mthumb"
 
     - uses: actions/upload-artifact@v7
       if: always()
@@ -243,6 +238,11 @@ jobs:
       with:
         name: runner-linux-armv7mthumb_fpv5
         path: build/artifacts/runner-linux-armv7mthumb_fpv5/*
+    - uses: actions/upload-artifact@v7
+      if: always()
+      with:
+        name: runner-linux-armv8mthumb
+        path: build/artifacts/runner-linux-armv8mthumb/*
 
   build-riscv64:
     # The emulation of RISC-V 64 is slow, therefore only the tests executing
@@ -382,7 +382,7 @@ jobs:
         name: stencil-object-files
         path: src/copapy/obj
     - name: Build TriCore runner
-      run: bash tools/tricore/build.sh runner
+      run: bash tools/tricore/build.sh
     - name: Install Python dependencies
       run: |
         python3 -m venv /tmp/venv
@@ -476,10 +476,7 @@ jobs:
           set -v
           mkdir -p release
           cp tmp/stencil-object-files/* release/
-          cp tmp/musl-object-files/*.o release/
-          cp tmp/musl-object-files/COPYRIGHT release/MUSL-COPYRIGHT.txt
-          cp tmp/musl-object-files/CMSIS-DSP-LICENSE release/CMSIS-DSP-LICENSE.txt
-          cp tmp/musl-object-files/CMSIS-DSP-ComputeLibrary-LICENSE release/CMSIS-DSP-ComputeLibrary-LICENSE.txt
+          cp tmp/libm-licenses/* release/
           cp tmp/runner-linux-x86_64/coparun release/
           cp tmp/runner-linux-x86/coparun release/coparun-x86
           cp tmp/runner-linux-arm64/coparun release/coparun-aarch64
