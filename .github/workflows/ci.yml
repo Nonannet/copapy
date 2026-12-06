@@ -187,7 +187,8 @@ jobs:
         path: build/runner/*
 
   # All 32 bit ARM variants are tested sequentially in one job. The ARM64 host
-  # executes the 32 bit code natively, including the Thumb code for Cortex-M.
+  # executes the 32 bit code (natively or with qemu-user), including the Thumb
+  # code for Cortex-M.
   build-arm32:
     needs: [build_stencils]
     runs-on: ubuntu-24.04-arm
@@ -197,6 +198,12 @@ jobs:
       with:
         name: stencil-object-files
         path: src/copapy/obj
+    # Not all arm64 hosts can execute 32 bit ARM code (e.g. Neoverse N2): qemu-user
+    # is registered as fallback, on hosts with AArch32 support the code runs natively
+    - name: Set up QEMU for 32 bit ARM
+      uses: docker/setup-qemu-action@v4
+      with:
+        platforms: linux/arm/v6
     # One runner for all variants, compiled with the default target of the
     # ARMv6 container: it runs on ARMv6 and ARMv7 and can call the Thumb code
     # of the other variants
