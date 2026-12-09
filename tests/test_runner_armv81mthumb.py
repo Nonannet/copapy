@@ -13,6 +13,8 @@ def test_ops() -> None:
 
 
 @pytest.mark.runner
+@pytest.mark.skip(reason="The math functions use Armv8.1-M instructions (e.g. lsll in __rem_pio2f), which the Cortex-A CPU "
+                         "of the ARMv7 runner executes as different instructions")
 def test_math() -> None:
     run_runner_test('math', ARCH, RUNNER, QEMU)
 

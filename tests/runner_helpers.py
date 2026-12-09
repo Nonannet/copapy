@@ -22,16 +22,22 @@ from copapy.backend import Store, add_read_value_remote, compile_to_dag
 # Relative path with native separators, on Windows .exe is appended automatically
 NATIVE_RUNNER = os.path.normpath('build/runner/coparun')
 
+# Stencil architectures with the fast math functions of stencils/cmsis_libm.c
+# (MATH=fast in tools/build_stencils.sh): sin and cos of CMSIS-DSP are based
+# on a table with linear interpolation, error up to 2e-5
+FAST_MATH_ARCHS = ('armv7mthumb', 'armv7mthumb_fpv5', 'armv8mthumb', 'riscv32imafc', 'tricore')
+FAST_MATH_TOL = 5e-5
+
 
 def trig_tol(tol: float = 1e-5) -> float:
-    """Tolerance for results depending on sin or cos. The Cortex-M stencils use
-    the CMSIS-DSP functions: a table with linear interpolation, error up to 2e-5.
+    """Tolerance for results depending on sin or cos, larger for the
+    architectures with fast math functions (FAST_MATH_ARCHS).
 
     Arguments:
         tol: tolerance for all other targets
     """
-    if os.environ.get('CP_TARGET_ARCH', '').startswith('armv7mthumb'):
-        return max(tol, 5e-5)
+    if os.environ.get('CP_TARGET_ARCH', '') in FAST_MATH_ARCHS:
+        return max(tol, FAST_MATH_TOL)
     return tol
 
 
@@ -489,7 +495,7 @@ TEST_PROGRAMS = {
 }
 
 
-def run_runner_test(name: str, arch: str, runner: str, qemu: Sequence[str] = (), tol: float = 1e-5,
+def run_runner_test(name: str, arch: str, runner: str, qemu: Sequence[str] = (), tol: float | None = None,
                     run: Callable[[str, str, Sequence[str]], str | None] = run_program) -> None:
     """Compile the test program name ('ops', 'math' or 'vector') for arch,
     run it on the runner and compare the results with the Python reference
@@ -499,9 +505,12 @@ def run_runner_test(name: str, arch: str, runner: str, qemu: Sequence[str] = (),
         arch: stencil architecture, 'native' for the stencils of this machine
         runner: path of the runner executable
         qemu: command prefix for running a runner of a foreign architecture
-        tol: relative and absolute tolerance of the results
+        tol: relative and absolute tolerance of the results (default: 1e-5,
+            FAST_MATH_TOL for the architectures with fast math functions)
         run: function running the command file on the runner, returns its output
     """
+    if tol is None:
+        tol = FAST_MATH_TOL if arch in FAST_MATH_ARCHS else 1e-5
     ret_test, ret_ref = TEST_PROGRAMS[name]()
     assert len(ret_test) == len(ret_ref)
 
