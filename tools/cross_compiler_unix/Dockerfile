@@ -1,17 +1,15 @@
-FROM debian:stable
+FROM debian:trixie
 
 WORKDIR /home
 
 RUN apt-get update && apt-get install -y \
     build-essential \
-    gcc-13 \
-    gcc-13-i686-linux-gnu \
+    gcc \
+    gcc-i686-linux-gnu \
     gcc-arm-none-eabi \
-    gcc-13-mips-linux-gnu \
-    gcc-13-mipsel-linux-gnu \
-    gcc-13-riscv64-linux-gnu \
-    gcc-13-aarch64-linux-gnu \
-    gcc-13-multilib \
+    gcc-riscv64-linux-gnu \
+    gcc-riscv64-unknown-elf \
+    gcc-aarch64-linux-gnu \
     python3 \
     python3-dev \
     python3-venv \
