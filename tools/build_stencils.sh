@@ -20,7 +20,7 @@
 set -eu
 
 ALL_TARGETS="x86_64 x86 arm64 armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv5
-             armv8mthumb armv81mthumb riscv32 riscv64 tricore"
+             armv8mthumb armv81mthumb riscv32 riscv32imafc riscv64 tricore"
 
 # Configuration of a target:
 #   CC        compiler, the binutils have the same prefix (versioned names
@@ -29,8 +29,10 @@ ALL_TARGETS="x86_64 x86 arm64 armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv
 #   FLAGS     compiler flags of the target
 #   LIBGCC    compiler flags for selecting the libgcc multilib (if unset: FLAGS)
 #   LDFLAGS   flags for the linker
+#   STDINC    toolchain or picolibc: C headers for the stencils, picolibc for
+#             bare metal toolchains without C library
 target_config() {
-    CC= MATH=libm FLAGS= LDFLAGS=
+    CC= MATH=libm FLAGS= LDFLAGS= STDINC=toolchain
     unset LIBGCC
     case $1 in
         x86_64)
@@ -65,9 +67,17 @@ target_config() {
         armv81mthumb)  # Cortex-M55 and Cortex-M85 with Helium (MVE) and double precision FPU
             CC=arm-none-eabi-gcc
             FLAGS="-mcpu=cortex-m55 -mfloat-abi=hard -mthumb" ;;
-        riscv32)
-            CC=riscv32-unknown-linux-musl-gcc
-            FLAGS="-mcmodel=medany -mno-relax" ;;
+        riscv32)  # RV32GC with double precision FPU (ilp32d)
+            # Bare metal toolchain: provides the libgcc multilibs of the RV32 targets
+            CC=riscv64-unknown-elf-gcc STDINC=picolibc
+            FLAGS="-march=rv32gc -mabi=ilp32d -mcmodel=medany -mno-relax"
+            LIBGCC="-march=rv32imafdc -mabi=ilp32d"
+            LDFLAGS="-m elf32lriscv" ;;  # The linker defaults to 64 bit
+        riscv32imafc)  # RV32IMAFC with single precision FPU (ilp32f), e.g. ESP32-P4
+            CC=riscv64-unknown-elf-gcc MATH=fast STDINC=picolibc
+            FLAGS="-march=rv32imafc_zicsr_zifencei -mabi=ilp32f -mcmodel=medany -mno-relax"
+            LIBGCC="-march=rv32imafc -mabi=ilp32f"
+            LDFLAGS="-m elf32lriscv" ;;  # The linker defaults to 64 bit
         riscv64)
             CC=riscv64-linux-gnu-gcc
             # -mcmodel=medany: PC relative addressing, code can be located anywhere
@@ -97,7 +107,7 @@ COMMON_FLAGS="-O3 -fno-pic -ffunction-sections -fno-stack-protector -fno-math-er
 FAST_FUNCTIONS="sinf cosf tanf atanf atan2f asinf acosf expf logf powf"
 
 # Toolchains not in PATH (Docker image or local installation)
-PATH="$PATH:/opt/tricore/bin:$PWD/build/riscv_gcc/riscv/bin"
+PATH="$PATH:/opt/tricore/bin"
 
 source tools/get_libm_sources.sh
 
@@ -174,7 +184,11 @@ build_target() {
         math_objs="$dir/fast.o $math_objs"
     fi
 
-    $CC $CFLAGS -c build/stencils/stencils.c -o $dir/stencils.o
+    if [[ $STDINC == picolibc ]]; then
+        $LIBM_CC -c build/stencils/stencils.c -o $dir/stencils.o
+    else
+        $CC $CFLAGS -c build/stencils/stencils.c -o $dir/stencils.o
+    fi
 
     # --strip-debug: the debug information of libgcc is not used
     ${PREFIX}ld $LDFLAGS -r --strip-debug $dir/stencils.o $math_objs \

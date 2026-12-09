@@ -10,7 +10,7 @@ jobs:
   build_stencils:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/nonannet/cross_compiler_unix:4
+      image: ghcr.io/nonannet/cross_compiler_unix:5
     steps:
       - uses: actions/checkout@v7
 

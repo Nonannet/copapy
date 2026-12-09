@@ -25,7 +25,7 @@ NATIVE_RUNNER = os.path.normpath('build/runner/coparun')
 # Stencil architectures with the fast math functions of stencils/cmsis_libm.c
 # (MATH=fast in tools/build_stencils.sh): sin and cos of CMSIS-DSP are based
 # on a table with linear interpolation, error up to 2e-5
-FAST_MATH_ARCHS = ('armv7mthumb', 'armv7mthumb_fpv5', 'armv8mthumb', 'tricore')
+FAST_MATH_ARCHS = ('armv7mthumb', 'armv7mthumb_fpv5', 'armv8mthumb', 'riscv32imafc', 'tricore')
 FAST_MATH_TOL = 5e-5
 
 

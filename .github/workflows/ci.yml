@@ -10,7 +10,7 @@ jobs:
   build_stencils:
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/nonannet/cross_compiler_unix:4
+      image: ghcr.io/nonannet/cross_compiler_unix:5
     steps:
       - uses: actions/checkout@v7
 
@@ -303,7 +303,7 @@ jobs:
       # which contains the RISC-V 32 toolchain
       run: |
         mkdir -p build/runner
-        docker run --rm -v $PWD:/app -w /app ghcr.io/nonannet/cross_compiler_unix:4 \
+        docker run --rm -v $PWD:/app -w /app ghcr.io/nonannet/cross_compiler_unix:5 \
         bash -c "set -x && \
                   riscv32-unknown-linux-musl-gcc -static \
                   -Wall -Wextra -Wconversion -Wsign-conversion \
@@ -381,7 +381,7 @@ jobs:
     needs: [build_stencils]
     runs-on: ubuntu-latest
     container:
-      image: ghcr.io/nonannet/cross_compiler_unix:4
+      image: ghcr.io/nonannet/cross_compiler_unix:5
     steps:
     - uses: actions/checkout@v7
     - uses: actions/download-artifact@v8
