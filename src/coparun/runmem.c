@@ -494,7 +494,7 @@ int parse_commands(runmem_t *context, uint8_t *bytes, uint32_t lengths) {
                 break;
 
             case FREE_MEMORY:
-                LOG("FREE_MENORY\n");
+                LOG("FREE_MEMORY\n");
                 free_memory(context);
                 break;
 

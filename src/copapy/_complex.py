@@ -505,7 +505,7 @@ class cxtensor(ComplexType):
 
     def __ne__(self, other: CxTensorLike) -> Any:  # type: ignore[override]
         """Element-wise inequality: an int tensor of 0 and 1"""
-        if (p := _tensor_parts(other)) is None:
+        if _tensor_parts(other) is None:
             return NotImplemented
         return 1 - (self == other)
 

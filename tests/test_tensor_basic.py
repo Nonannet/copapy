@@ -343,6 +343,11 @@ def test_transpose():
     for i, j, k in itertools.product(range(2), range(3), range(4)):
         assert tt.get_scalar(k, j, i) == data[i][j][k]
 
+    # Repeated axes are rejected (packed and unpacked)
+    for packed in (False, True):
+        with pytest.raises(ValueError):
+            cp.tensor(data, packed=packed).transpose(0, 0, 2)
+
 
 def test_sum():
     t = cp.tensor([[1, 2, 3], [4, 5, 6]])

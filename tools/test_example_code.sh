@@ -1,10 +1,10 @@
 #!/bin/bash
 
 # Build arm-v7 runner and stencils
-bash tools/build.sh arm-v7
+bash tools/build.sh armv7
 
 # Build arm-v7-thumb stencils
-bash tools/build.sh arm-v7-thumb
+bash tools/build.sh armv7thumb
 
 # Build arm-v7-thumb example code
 export CP_TARGET_ARCH=armv7thumb

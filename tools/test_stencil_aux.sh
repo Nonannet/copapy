@@ -7,12 +7,13 @@ FILE=test
 SRC="stencils/$FILE.c"
 DEST=bin
 OPT=O3
-CMSIS_DSP=${CMSIS_DSP:-/opt/CMSIS-DSP}
+
+source tools/get_libm_sources.sh
 
 mkdir -p $DEST
 
 # Compile native x86_64, the math functions used by the aux functions are in libm.
-# The math functions of the Cortex-M stencils based on CMSIS-DSP are tested as well.
+# The fast math functions of the MCU stencils based on CMSIS-DSP are tested as well.
 gcc -g -$OPT -DTEST_CMSIS_LIBM -D__GNUC_PYTHON__ -I$CMSIS_DSP/Include -I$CMSIS_DSP/PrivateInclude \
     $SRC \
     $CMSIS_DSP/Source/FastMathFunctions/arm_sin_f32.c \

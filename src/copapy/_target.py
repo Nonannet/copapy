@@ -4,7 +4,7 @@ from coparun_module import coparun, read_data_mem, data_mem, create_target, clea
 import importlib
 import copapy as cp
 import struct
-from ._basic_types import value, Net, Node, Store, NumLike, stencil_db_from_package, ArrayOp, ArrayElement, ArrayConst, ArrayPack, Delay, ArrayDelay, TimeStep, transl_type, uni
+from ._basic_types import value, Net, Node, Store, NumLike, stencil_db_from_package, ArrayOp, ArrayElement, ArrayConst, ArrayPack, Delay, ArrayDelay, TimeStep, transl_type, uni, ComplexType
 from ._arrays import array, ArrayType
 from ._compiler import compile_to_dag, get_head_nets
 from ._stencils import stencil_database
@@ -289,10 +289,25 @@ class _TargetBase():
     accessed by _read_mem and by commands sent with _send."""
     sdb: stencil_database
     _values: dict[Net, tuple[int, int, str]]  # Address, size and type by net
+    # read_value collects all memory ranges first and reads them with one
+    # _read_mems call (for targets with expensive single reads)
+    _batch_reads = False
+    _read_cache: dict[tuple[int, int], bytes] | None = None
 
     def _read_mem(self, addr: int, lengths: int) -> bytes:
         """Reads data memory of the target"""
         raise NotImplementedError()
+
+    def _read_mems(self, ranges: list[tuple[int, int]]) -> list[bytes]:
+        """Reads multiple ranges (address, size) of the data memory"""
+        return [self._read_mem(addr, lengths) for addr, lengths in ranges]
+
+    def _read_cached(self, addr: int, lengths: int) -> bytes:
+        """_read_mem for read_value: while collecting ranges for a batched
+        read placeholder zeros are returned"""
+        if self._read_cache is None:
+            return self._read_mem(addr, lengths)
+        return self._read_cache.setdefault((addr, lengths), bytes(lengths))
 
     def _send(self, dw: binw.data_writer) -> None:
         """Sends commands to the target, END_COM is appended"""
@@ -345,6 +360,18 @@ class _TargetBase():
             with map_to_buffer or map_to_numpy as memoryview or numpy array. Sequences
             and dicts are returned as lists and dicts of the values of their items.
         """
+        if self._batch_reads and self._read_cache is None:
+            self._read_cache = {}
+            try:
+                self._read_value(variables)  # collects the memory ranges
+                ranges = list(self._read_cache)
+                self._read_cache = dict(zip(ranges, self._read_mems(ranges)))
+                return self._read_value(variables)
+            finally:
+                self._read_cache = None
+        return self._read_value(variables)
+
+    def _read_value(self, variables: Any) -> Any:
         if isinstance(variables, array) and variables._export:
             view = self.buffer(variables)
             if variables._export == 'buffer':
@@ -355,7 +382,7 @@ class _TargetBase():
         if isinstance(variables, array):
             if variables.net in self._values:
                 addr, lengths, _ = self._values[variables.net]
-                data = self._read_mem(addr, lengths)
+                data = self._read_cached(addr, lengths)
                 assert data is not None and len(data) == lengths, f"Failed to read array {variables}"
                 flat = struct.unpack(binw.array_format(variables.net.dtype, variables.size, self.sdb.byteorder), data)
             else:
@@ -380,20 +407,20 @@ class _TargetBase():
             if packed is not None:
                 # Read all elements at once
                 array_type: Any = type(variables)
-                return array_type(self.read_value(packed))
-            return variables.map(lambda v: self.read_value(v))
+                return array_type(self._read_value(packed))
+            return variables.map(lambda v: self._read_value(v))
 
         if isinstance(variables, cp.cxvalue):
-            return complex(self.read_value(variables.real), self.read_value(variables.imag))
+            return complex(self._read_value(variables.real), self._read_value(variables.imag))
 
         if isinstance(variables, cp.cxtensor):
-            return cp.cxtensor(self.read_value(variables.real), self.read_value(variables.imag))
+            return cp.cxtensor(self._read_value(variables.real), self._read_value(variables.imag))
 
         if isinstance(variables, dict):
-            return {k: self.read_value(v) for k, v in variables.items()}
+            return {k: self._read_value(v) for k, v in variables.items()}
 
         if isinstance(variables, Iterable):
-            return [self.read_value(ni) if isinstance(ni, value | array | ArrayType | Iterable) else ni for ni in variables]
+            return [self._read_value(ni) if isinstance(ni, value | array | ArrayType | ComplexType | Iterable) else ni for ni in variables]
 
         if isinstance(variables, float | int):
             return variables
@@ -403,7 +430,7 @@ class _TargetBase():
         addr, lengths, _ = self._values[variables.net]
         var_type = variables.dtype
         assert lengths > 0
-        data = self._read_mem(addr, lengths)
+        data = self._read_cached(addr, lengths)
         assert data is not None and len(data) == lengths, f"Failed to read value {variables}"
         en = {'little': '<', 'big': '>'}[self.sdb.byteorder]
         if var_type == 'float':
@@ -426,13 +453,22 @@ class _TargetBase():
         else:
             raise ValueError(f"Unsupported value type: {var_type}")
 
-    def write_value(self, variables: value[Any] | array[Any] | Iterable[value[Any]], data: int | float | Iterable[Any]) -> None:
+    def write_value(self, variables: value[Any] | array[Any] | Iterable[Any], data: int | float | Iterable[Any]) -> None:
         """Write to a copapy value on the target.
 
         Arguments:
             variables: Single variable, array or multiple variables to overwrite
             value: Single value or multiple values to write, (nested) sequences for arrays
         """
+        # All values are written with one command stream: nothing is written
+        # if one of them is invalid
+        dw = binw.data_writer(self.sdb.byteorder)
+        self._add_writes(dw, variables, data)
+        if dw.get_data():
+            self._send(dw)
+
+    def _add_writes(self, dw: binw.data_writer, variables: Any, data: Any) -> None:
+        """Adds the COPY_DATA commands of write_value to dw"""
         if isinstance(variables, array):
             assert isinstance(data, Iterable), "Data for an array must be a sequence"
             assert variables.net in self._values, f"Array {variables} not found. It might not have been compiled for the target."
@@ -441,18 +477,16 @@ class _TargetBase():
             flat = array.flatten_data(data)
             assert len(flat) == variables.size, f"Data size {len(flat)} does not match array size {variables.size}"
             conv = float if variables.net.dtype == 'float' else int
-            dw = binw.data_writer(self.sdb.byteorder)
             dw.write_com(binw.Command.COPY_DATA)
             dw.write_int(addr)
             dw.write_int(lengths)
             dw.write_bytes(binw.pack_array([conv(v) for v in flat], variables.net.dtype, self.sdb.byteorder))
-            self._send(dw)
             return
 
         if isinstance(variables, Iterable):
             assert isinstance(data, Iterable), "If net is iterable, value must be iterable too"
             for ni, vi in zip(variables, data):
-                self.write_value(ni, vi)
+                self._add_writes(dw, ni, vi)
             return
 
         assert not isinstance(data, Iterable), "If net is not iterable, value must not be iterable"
@@ -462,20 +496,13 @@ class _TargetBase():
         self._check_writable(variables.net)
         addr, lengths, var_type = self._values[variables.net]
         assert lengths > 0
+        if var_type not in ('float', 'int', 'bool'):
+            raise ValueError(f"Unsupported value type: {var_type}")
 
-        dw = binw.data_writer(self.sdb.byteorder)
         dw.write_com(binw.Command.COPY_DATA)
         dw.write_int(addr)
         dw.write_int(lengths)
-
-        if var_type == 'float':
-            dw.write_value(float(data), lengths)
-        elif var_type == 'int' or var_type == 'bool':
-            dw.write_value(int(data), lengths)
-        else:
-            raise ValueError(f"Unsupported value type: {var_type}")
-
-        self._send(dw)
+        dw.write_value(float(data) if var_type == 'float' else int(data), lengths)
 
 
 class _LocalMemory(_TargetBase):

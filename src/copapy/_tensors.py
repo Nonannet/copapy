@@ -1,6 +1,7 @@
+import math
 from . import value
 import copapy as cp
-from ._arrays import array, ArrayType, IndexLike, NestedSequence
+from ._arrays import array, ArrayType, IndexLike, NestedSequence, broadcast_shapes, _flatten, _contiguous_strides
 from ._vectors import vector, VecFloatLike, VecIntLike, VecNumLike
 from ._mixed import mixed_sum
 from typing import Any, overload, TypeAlias, Callable, Iterator, Sequence, Iterable, Literal, TypeGuard
@@ -15,6 +16,15 @@ TensorIntLike: TypeAlias = 'tensor[int] | VecIntLike'
 
 TensorFloatLike: TypeAlias = 'tensor[float] | VecFloatLike'
 """A float tensor, float vector, float number or copapy value of type float"""
+
+
+def _flat_indices(ranges: Sequence[range], strides: Sequence[int], offset: int = 0) -> list[int]:
+    """Flat indices offset + sum(index * stride) for all combinations of the
+    indices of the ranges, in row-major order (last range varies fastest)"""
+    indices = [offset]
+    for rng, stride in zip(ranges, strides):
+        indices = [i + k * stride for i in indices for k in rng]
+    return indices
 
 
 def _static_keys(keys: 'Sequence[IndexLike]') -> 'TypeGuard[Sequence[int | slice]]':
@@ -58,10 +68,7 @@ class tensor(ArrayType[TNum]):
                 flat_list.append(v)
             flat_values = tuple(flat_list)
             new_shape: tuple[int, ...] = tuple(shape)
-            size = 1
-            for dim in new_shape:
-                size *= dim
-            if len(flat_values) != size:
+            if len(flat_values) != math.prod(new_shape):
                 raise ValueError(f"Number of values ({len(flat_values)}) does not match shape {new_shape}")
         elif isinstance(values, (int, float, value)):
             # Scalar case: 0-dimensional tensor
@@ -76,45 +83,10 @@ class tensor(ArrayType[TNum]):
         else:
             # General n-dimensional case
             assert isinstance(values, Sequence), "Values must be a sequence if shape is not provided"
-            flat_values, new_shape = self._infer_shape_and_flatten(values)
+            flat_list, new_shape = _flatten(values)
+            flat_values = tuple(flat_list)
 
         self._set_elements(flat_values, new_shape, packed)
-
-    @staticmethod
-    def _infer_shape_and_flatten(values: Sequence[Any]) -> tuple[tuple[Any, ...], tuple[int, ...]]:
-        """Infer the shape of a nested iterable and validate consistency."""
-        def get_shape(val: AnyNumLike | Sequence[Any]) -> list[int]:
-            if isinstance(val, int | float):
-                return []
-            if isinstance(val, value):
-                return []
-            else:
-                if not val:
-                    return [0]
-                sub_shape = get_shape(val[0])
-                if any(get_shape(item) != sub_shape for item in val[1:]):
-                    raise ValueError("All elements must have consistent shape")
-                return [len(val)] + sub_shape
-            return []
-
-        shape = tuple(get_shape(values))
-        if not shape:
-            # Scalar
-            return (values,), ()
-
-        # Flatten nested structure
-        def flatten_recursive(val: Any) -> list[Any]:
-            if isinstance(val, int | float | value):
-                return [val]
-            else:
-                result: list[value[Any]] = []
-                for item in val:
-                    if isinstance(item, int | float | value | Sequence):
-                        result.extend(flatten_recursive(item))
-                return result
-
-        flattened = flatten_recursive(values)
-        return tuple(flattened), shape
 
     def _get_flat_index(self, indices: Sequence[int]) -> int:
         """Convert multi-dimensional indices to flat index."""
@@ -129,14 +101,6 @@ class tensor(ArrayType[TNum]):
             flat_idx += indices[i] * stride
             stride *= self.shape[i]
         return flat_idx
-
-    def _get_indices_from_flat(self, flat_idx: int) -> tuple[int, ...]:
-        """Convert flat index to multi-dimensional indices."""
-        indices: list[int] = []
-        for dim_size in reversed(self.shape):
-            indices.append(flat_idx % dim_size)
-            flat_idx //= dim_size
-        return tuple(reversed(indices))
 
     def __repr__(self) -> str:
         return f"tensor(shape={self.shape}, values={self.values if self.ndim == 0 else '...'})"
@@ -217,9 +181,7 @@ class tensor(ArrayType[TNum]):
 
         # Calculate which elements belong to this slice
         sub_shape = self.shape[1:]
-        sub_size = 1
-        for s in sub_shape:
-            sub_size *= s
+        sub_size = math.prod(sub_shape)
 
         start_idx = key * sub_size
         end_idx = start_idx + sub_size
@@ -234,8 +196,10 @@ class tensor(ArrayType[TNum]):
 
     def _handle_slice(self, keys: Sequence[int | slice]) -> 'tensor[TNum]':
         """Handle slicing operations on the tensor."""
-        # Process all keys and identify ranges for each dimension
-        ranges: list[range] = []
+        strides = _contiguous_strides(self.shape)
+        offset = 0
+        ranges: list[range] = []  # Dimensions of the result (sliced or not indexed)
+        range_strides: list[int] = []
 
         for i, key in enumerate(keys):
             if i >= self.ndim:
@@ -248,52 +212,21 @@ class tensor(ArrayType[TNum]):
                     raise IndexError(f"Index {key} out of bounds for dimension {i} with size {dim_size}")
                 if key < 0:
                     key += dim_size
-                ranges.append(range(key, key + 1))
+                offset += key * strides[i]
             else:
                 assert isinstance(key, slice), f"indices must be integers or slices, not {type(key)}"
-                start, stop, step = key.indices(dim_size)
-                ranges.append(range(start, stop, step))
+                ranges.append(range(*key.indices(dim_size)))
+                range_strides.append(strides[i])
 
-        # Handle remaining dimensions (full ranges)
-        for i in range(len(keys), self.ndim):
-            ranges.append(range(self.shape[i]))
+        # Remaining dimensions (full ranges)
+        ranges += [range(d) for d in self.shape[len(keys):]]
+        range_strides += strides[len(keys):]
 
-        # Collect elements matching the ranges
-        selected_values: list[uni[TNum]] = []
-        new_shape: list[int] = []
-
-        # Calculate new shape (only include dimensions that weren't single integers)
-        for i, key in enumerate(keys):
-            if not isinstance(key, int):
-                new_shape.append(len(ranges[i]))
-
-        # Add remaining dimensions
-        for i in range(len(keys), self.ndim):
-            new_shape.append(self.shape[i])
-
-        # Iterate through all combinations of indices in the ranges
-        def iterate_ranges(range_list: list[range], current_indices: list[int]) -> None:
-            if len(current_indices) == len(range_list):
-                # Compute flat index
-                flat_idx = 0
-                stride = 1
-                for i in range(len(self.shape) - 1, -1, -1):
-                    flat_idx += current_indices[i] * stride
-                    stride *= self.shape[i]
-                selected_values.append(self.values[flat_idx])
-            else:
-                dim = len(current_indices)
-                for idx in range_list[dim]:
-                    iterate_ranges(range_list, current_indices + [idx])
-
-        iterate_ranges(ranges, [])
-
-        # Return based on result shape
-        if not new_shape:
+        selected_values = [self.values[i] for i in _flat_indices(ranges, range_strides, offset)]
+        if not ranges:
             # Single element (all were integers)
             return tensor(selected_values[0])
-
-        return tensor(tuple(selected_values), tuple(new_shape))
+        return tensor(tuple(selected_values), tuple(len(r) for r in ranges))
 
     def __iter__(self) -> Iterator['tensor[TNum]']:
         """Iterate over the first dimension."""
@@ -456,7 +389,7 @@ class tensor(ArrayType[TNum]):
                 return tensor(result_vals, self_shape)
 
             # Broadcast shapes using numpy-style broadcasting rules
-            result_shape = self._broadcast_shapes(self_shape, other_shape)
+            result_shape = broadcast_shapes(self_shape, other_shape)
 
             # Expand both tensors to the broadcast shape
             self_expanded = self._expand_to_shape(result_shape)
@@ -471,34 +404,6 @@ class tensor(ArrayType[TNum]):
             result_vals = tuple(op(v, other) for v in self.values)
             return tensor(result_vals, self.shape)
 
-    def _broadcast_shapes(self, shape1: tuple[int, ...], shape2: tuple[int, ...]) -> tuple[int, ...]:
-        """Compute the broadcast shape of two shapes following numpy rules.
-
-        Rules:
-        - Dimensions are compared from right to left
-        - Dimensions must either be equal or one must be 1
-        - Missing dimensions are treated as 1
-        """
-        # Align from the right
-        max_ndim = max(len(shape1), len(shape2))
-
-        # Pad with 1s on the left
-        padded_shape1 = (1,) * (max_ndim - len(shape1)) + shape1
-        padded_shape2 = (1,) * (max_ndim - len(shape2)) + shape2
-
-        result_shape: list[int] = []
-        for dim1, dim2 in zip(padded_shape1, padded_shape2):
-            if dim1 == dim2:
-                result_shape.append(dim1)
-            elif dim1 == 1:
-                result_shape.append(dim2)
-            elif dim2 == 1:
-                result_shape.append(dim1)
-            else:
-                raise ValueError(f"Incompatible shapes for broadcasting: {shape1} vs {shape2}")
-
-        return tuple(result_shape)
-
     def _expand_to_shape(self, target_shape: tuple[int, ...]) -> 'tensor[TNum]':
         """Expand tensor to target shape using broadcasting (repeating dimensions of size 1).
         """
@@ -506,58 +411,21 @@ class tensor(ArrayType[TNum]):
             return self
 
         # Pad self.shape with 1s on the left to match target_shape length
-        padded_self_shape = (1,) * (len(target_shape) - len(self.shape)) + self.shape
+        missing = len(target_shape) - len(self.shape)
+        padded_self_shape = (1,) * missing + self.shape
 
         # Validate broadcasting is possible
         for s, t in zip(padded_self_shape, target_shape):
             if s != t and s != 1:
                 raise ValueError(f"Cannot broadcast shape {self.shape} to {target_shape}")
 
-        # Expand step by step from left to right
-        current_tensor = self
-        current_shape = self.shape
-
-        # Add missing dimensions on the left
-        if len(self.shape) < len(target_shape):
-            diff = len(target_shape) - len(self.shape)
-            for _ in range(diff):
-                # Reshape to add dimension of size 1 on the left
-                current_tensor = current_tensor.reshape(1, *current_tensor.shape)
-                current_shape = (1,) + current_shape
-
-        # Expand each dimension that is 1 to the target size
-        for i, (curr_dim, target_dim) in enumerate(zip(current_shape, target_shape)):
-            if curr_dim == 1 and target_dim != 1:
-                current_tensor = current_tensor._repeat_along_axis(i, target_dim)
-                current_shape = current_tensor.shape
-
-        return current_tensor
-
-    def _repeat_along_axis(self, axis: int, repetitions: int) -> 'tensor[TNum]':
-        """Repeat tensor along a specific axis.
-        """
-        if self.shape[axis] != 1:
-            raise ValueError(f"Can only repeat dimensions of size 1, got {self.shape[axis]}")
-
-        # Create list of indices to select (repeat the single index)
-        new_shape = list(self.shape)
-        new_shape[axis] = repetitions
-        new_values: list[uni[TNum]] = []
-
-        # Iterate through all positions in the new tensor
-        def iterate_and_repeat(current_indices: list[int], depth: int) -> None:
-            if depth == len(new_shape):
-                # Get the source index (with 0 for the repeated dimension)
-                source_indices = list(current_indices)
-                source_indices[axis] = 0
-                source_idx = self._get_flat_index(tuple(source_indices))
-                new_values.append(self.values[source_idx])
-            else:
-                for i in range(new_shape[depth]):
-                    iterate_and_repeat(current_indices + [i], depth + 1)
-
-        iterate_and_repeat([], 0)
-        return tensor(tuple(new_values), tuple(new_shape))
+        # Repeated dimensions have stride 0
+        strides = [0 if s == 1 else st for s, st in
+                   zip(padded_self_shape, (0,) * missing + _contiguous_strides(self.shape))]
+        indices = _flat_indices([range(t) for t in target_shape], strides)
+        # Without repetition the result is only reshaped and keeps the packing mode
+        packed = self._packed if len(indices) == self.size() else None
+        return tensor(tuple(self.values[i] for i in indices), target_shape, packed=packed)
 
     def reshape(self, *new_shape: int) -> 'tensor[TNum]':
         """Reshape the tensor to a new shape.
@@ -580,10 +448,7 @@ class tensor(ArrayType[TNum]):
             raise ValueError("Only one dimension can be -1")
 
         if neg_one_count == 1:
-            known_size = 1
-            for dim in new_shape:
-                if dim != -1:
-                    known_size *= dim
+            known_size = math.prod(d for d in new_shape if d != -1)
 
             if self.size() % known_size != 0:
                 raise ValueError(f"Cannot infer dimension from size {self.size()} with shape {new_shape}")
@@ -591,11 +456,7 @@ class tensor(ArrayType[TNum]):
             inferred_dim = self.size() // known_size
             new_shape = tuple(inferred_dim if d == -1 else d for d in new_shape)
 
-        total_size = 1
-        for dim in new_shape:
-            total_size *= dim
-
-        if total_size != self.size():
+        if math.prod(new_shape) != self.size():
             raise ValueError(f"Cannot reshape tensor of size {self.size()} into shape {new_shape}")
 
         if self._array is not None and self._packed is not False:
@@ -639,26 +500,17 @@ class tensor(ArrayType[TNum]):
         if any(not (0 <= ax < self.ndim) for ax in axes):
             raise ValueError(f"Invalid axes for tensor of rank {self.ndim}")
 
+        if len(set(axes)) != len(axes):
+            raise ValueError(f"Repeated axis in transpose: {axes}")
+
         arr = self._view_array()
         if arr is not None:
             return tensor._from_array(arr.transpose(*axes))
 
         new_shape = tuple(self.shape[ax] for ax in axes)
-        new_values: list[Any] = [None] * len(self.values)
-
-        for old_idx in range(len(self.values)):
-            old_indices = self._get_indices_from_flat(old_idx)
-            new_indices = tuple(old_indices[ax] for ax in axes)
-
-            new_flat_idx = 0
-            stride = 1
-            for i in range(len(new_shape) - 1, -1, -1):
-                new_flat_idx += new_indices[i] * stride
-                stride *= new_shape[i]
-
-            new_values[new_flat_idx] = self.values[old_idx]
-
-        return tensor(new_values, new_shape)
+        strides = _contiguous_strides(self.shape)
+        indices = _flat_indices([range(d) for d in new_shape], [strides[ax] for ax in axes])
+        return tensor([self.values[i] for i in indices], new_shape)
 
     def flatten(self) -> 'tensor[TNum]':
         """Flatten the tensor to 1D.
@@ -697,32 +549,33 @@ class tensor(ArrayType[TNum]):
             if self.shape[1] != other.shape[0]:
                 raise ValueError(f"Shape mismatch: {self.shape} @ {other.shape}")
 
-            result_values: list[Any] = []
-            for i in range(self.shape[0]):
-                for j in range(other.shape[1]):
-                    dot_sum = sum(self.get_scalar(i, k) * other.get_scalar(k, j) for k in range(self.shape[1]))
-                    result_values.append(dot_sum)
+            a_vals, b_vals = self.values, other.values
+            rows, inner, cols = self.shape[0], self.shape[1], other.shape[1]
+            result_values = [mixed_sum(a_vals[i * inner + k] * b_vals[k * cols + j] for k in range(inner))
+                             for i in range(rows) for j in range(cols)]
 
-            return tensor(tuple(result_values), (self.shape[0], other.shape[1]))
+            return tensor(tuple(result_values), (rows, cols))
 
         # For 1D x 2D: treat 1D as row vector
         if self.ndim == 1 and other.ndim == 2 and isinstance(other, tensor):
             if self.shape[0] != other.shape[0]:
                 raise ValueError(f"Shape mismatch: ({self.shape[0]},) @ {other.shape}")
 
-            result_values = []
-            for j in range(other.shape[1]):
-                dot_sum = sum(self.get_scalar(k) * other.get_scalar(k, j) for k in range(self.shape[0]))
-                result_values.append(dot_sum)
+            a_vals, b_vals = self.values, other.values
+            cols = other.shape[1]
+            result_values = [mixed_sum(a_vals[k] * b_vals[k * cols + j] for k in range(self.shape[0]))
+                             for j in range(cols)]
 
-            return tensor(tuple(result_values), (other.shape[1],))
+            return tensor(tuple(result_values), (cols,))
 
         # For 2D x 1D: treat 1D as column vector
         if self.ndim == 2 and other.ndim == 1:
             if self.shape[1] != other.shape[0]:
                 raise ValueError(f"Shape mismatch: {self.shape} @ ({other.shape[0]},)")
 
-            result_values = [mixed_sum(self.get_scalar(i, k) * other.get_scalar(k) for k in range(self.shape[1]))
+            a_vals, b_vals = self.values, other.values
+            inner = self.shape[1]
+            result_values = [mixed_sum(a_vals[i * inner + k] * b_vals[k] for k in range(inner))
                              for i in range(self.shape[0])]
 
             return tensor(tuple(result_values), (self.shape[0],))
@@ -827,33 +680,21 @@ class tensor(ArrayType[TNum]):
             # All axes summed
             return tensor([mixed_sum(self.values)], (1,) * self.ndim if keepdims else ())
 
-        new_size = 1
-        for dim in new_shape:
-            new_size *= dim
+        new_size = math.prod(new_shape)
 
+        # Index of each element in the result: summed axes have stride 0
+        kept_strides = iter(_contiguous_strides(new_shape))
+        strides = [0 if ax in normalized_axes else next(kept_strides) for ax in range(self.ndim)]
+        targets = _flat_indices([range(d) for d in self.shape], strides)
+
+        # Elements are added in the order of the flat index
         new_values: list[uni[TNum]] = [self.values[0]] * new_size
         new_v_mask: list[bool] = [False] * new_size
-
-        for old_idx in range(len(self.values)):
-            old_indices = list(self._get_indices_from_flat(old_idx))
-
-            # Build new indices by removing summed axes
-            new_indices: list[int] = []
-            for i, idx in enumerate(old_indices):
-                if i not in normalized_axes:
-                    new_indices.append(idx)
-
-            # Compute flat index in new shape
-            new_flat_idx = 0
-            stride = 1
-            for i in range(len(new_shape) - 1, -1, -1):
-                new_flat_idx += new_indices[i] * stride
-                stride *= new_shape[i]
-
+        for v, new_flat_idx in zip(self.values, targets):
             if new_v_mask[new_flat_idx]:
-                new_values[new_flat_idx] = new_values[new_flat_idx] + self.values[old_idx]
+                new_values[new_flat_idx] = new_values[new_flat_idx] + v
             else:
-                new_values[new_flat_idx] = self.values[old_idx]
+                new_values[new_flat_idx] = v
                 new_v_mask[new_flat_idx] = True
 
         if keepdims:
@@ -974,11 +815,7 @@ def zeros(shape: Sequence[int] | int) -> tensor[int]:
     if isinstance(shape, int):
         shape = (shape,)
 
-    size = 1
-    for dim in shape:
-        size *= dim
-
-    return tensor([0] * size, tuple(shape))
+    return tensor([0] * math.prod(shape), tuple(shape))
 
 
 def ones(shape: Sequence[int] | int) -> tensor[int]:
@@ -992,11 +829,7 @@ def ones(shape: Sequence[int] | int) -> tensor[int]:
     if isinstance(shape, int):
         shape = (shape,)
 
-    size = 1
-    for dim in shape:
-        size *= dim
-
-    return tensor([1] * size, tuple(shape))
+    return tensor([1] * math.prod(shape), tuple(shape))
 
 
 @overload
@@ -1046,13 +879,8 @@ def concat(tensors: Sequence[tensor[U] | vector[U]], axis: int = 0) -> tensor[U]
     new_shape[axis] = sum(t.shape[axis] for t in tensor_list)
 
     # Compute block sizes
-    inner_block: int = 1
-    for s in first_shape[axis + 1:]:
-        inner_block *= s
-
-    outer_block: int = 1
-    for s in first_shape[:axis]:
-        outer_block *= s
+    inner_block = math.prod(first_shape[axis + 1:])
+    outer_block = math.prod(first_shape[:axis])
 
     new_values: list[uni[U]] = []
 

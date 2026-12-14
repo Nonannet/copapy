@@ -1,17 +1,15 @@
-FROM debian:stable
+FROM debian:trixie
 
 WORKDIR /home
 
 RUN apt-get update && apt-get install -y \
     build-essential \
-    gcc-13 \
-    gcc-13-i686-linux-gnu \
+    gcc \
+    gcc-i686-linux-gnu \
     gcc-arm-none-eabi \
-    gcc-13-mips-linux-gnu \
-    gcc-13-mipsel-linux-gnu \
-    gcc-13-riscv64-linux-gnu \
-    gcc-13-aarch64-linux-gnu \
-    gcc-13-multilib \
+    gcc-riscv64-linux-gnu \
+    gcc-riscv64-unknown-elf \
+    gcc-aarch64-linux-gnu \
     python3 \
     python3-dev \
     python3-venv \
@@ -31,7 +29,7 @@ RUN wget https://github.com/riscv-collab/riscv-gnu-toolchain/releases/download/2
 
 ENV PATH=/home/riscv/bin:$PATH
 
-# TriCore cross compiler with newlib, tricore-elf-gdb and qemu-system-tricore
+# TriCore cross compiler, tricore-elf-gdb and qemu-system-tricore
 # (not available as debian package)
 RUN wget https://github.com/NoMore201/tricore-gcc-toolchain/releases/download/11.3.1-20250101/tricore-gcc-11.3.1-20250101-linux.zip && \
     mkdir -p /opt/tricore && \
@@ -40,8 +38,5 @@ RUN wget https://github.com/NoMore201/tricore-gcc-toolchain/releases/download/11
 
 ENV PATH=$PATH:/opt/tricore/bin
 
-COPY *.sh ./
-
-RUN sh get_and_build_musl.sh
-
-RUN sh get_cmsis_dsp.sh
+# The math libraries (picolibc, CMSIS-DSP) are compiled from source by
+# tools/build_stencils.sh for each target

@@ -41,10 +41,6 @@ def scalar_op(func: TFunc) -> TFunc:
     return wrapper  # type: ignore[return-value]
 
 
-def get_var_name(var: Any, scope: dict[str, Any] = globals()) -> list[str]:
-    return [name for name, value in scope.items() if value is var]
-
-
 def stencil_db_from_package(arch: str = 'native', optimization: str = 'O3') -> stencil_database:
     global stencil_cache
     ci = (arch, optimization)
@@ -96,8 +92,7 @@ class Net:
         self.source = source
 
     def __repr__(self) -> str:
-        names = get_var_name(self)
-        return f"{'name:' + names[0] if names else 'h:' + str(hash(self))[-5:]}"
+        return f"h:{str(hash(self))[-5:]}"
 
 
 class value(Generic[TNum]):
@@ -139,11 +134,10 @@ class value(Generic[TNum]):
                 self.net = Net(new_node.dtype, new_node)
                 self.dtype = new_node.dtype
         else:
-            raise ValueError('Unknown type: {dtype}')
+            raise ValueError(f'Unknown type: {dtype}')
 
     def __repr__(self) -> str:
-        names = get_var_name(self)
-        return f"{'name:' + names[0] if names else 'h:' + str(hash(self.net.source))[-5:]}"
+        return f"h:{str(hash(self.net.source))[-5:]}"
 
     @overload
     def __add__(self: 'value[TNum]', other: 'uni[TNum]') -> 'value[TNum]': ...
