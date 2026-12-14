@@ -139,7 +139,7 @@ class value(Generic[TNum]):
                 self.net = Net(new_node.dtype, new_node)
                 self.dtype = new_node.dtype
         else:
-            raise ValueError('Unknown type: {dtype}')
+            raise ValueError(f'Unknown type: {dtype}')
 
     def __repr__(self) -> str:
         names = get_var_name(self)

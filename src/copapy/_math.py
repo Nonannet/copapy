@@ -224,7 +224,7 @@ def sin(x: Any) -> Any:
         x: Input value
 
     Returns:
-        Square root of x
+        Sine of x
     """
     if isinstance(x, value):
         return add_op('sin', [x])
