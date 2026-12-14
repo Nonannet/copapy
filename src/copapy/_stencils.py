@@ -1,5 +1,5 @@
 from dataclasses import dataclass, field
-from typing import Generator, Literal, Iterable, TYPE_CHECKING
+from typing import Literal, Iterable, TYPE_CHECKING
 import struct
 import platform
 import os
@@ -267,18 +267,15 @@ class stencil_database():
                     ret.add(sym.section.index)
         return list(ret)
 
-    def get_relocations(self, symbol_name: str, stencil: bool = False) -> Generator[relocation_entry, None, None]:
+    def get_relocations(self, symbol_name: str, stencil: bool = False) -> list[relocation_entry]:
+        """Return the relocations of a stencil or function"""
         cache_key = (symbol_name, stencil)
-        if cache_key in self._relocation_cache:
-            # cache hit:
-            for reloc_entry in self._relocation_cache[cache_key]:
-                yield reloc_entry
-            return
+        if cache_key not in self._relocation_cache:
+            self._relocation_cache[cache_key] = self._collect_relocations(symbol_name, stencil)
+        return self._relocation_cache[cache_key]
 
-        # cache miss:
-        cache: list[relocation_entry] = []
-        self._relocation_cache[cache_key] = cache
-
+    def _collect_relocations(self, symbol_name: str, stencil: bool) -> list[relocation_entry]:
+        ret: list[relocation_entry] = []
         symbol = self.elf.symbols[symbol_name]
         if stencil:
             start_index, end_index = get_stencil_position(symbol)
@@ -316,8 +313,8 @@ class stencil_database():
                                        reloc,
                                        target_in_code,
                                        hi_reloc)
-                cache.append(reloc_entry)
-                yield reloc_entry
+                ret.append(reloc_entry)
+        return ret
 
 
     def get_patch(self, relocation: relocation_entry, symbol_address: int, function_offset: int, base: PatchFlag) -> list[patch_entry]:
@@ -574,18 +571,17 @@ class stencil_database():
             set of all sub function names
         """
         name_set: set[str] = set()
-        for name in names:
-            #print('- get_sub_functions: ', name)
-            if name not in name_set:
-                #print('||||', name)
-                # assert name in self.elf.symbols, f"Stencil {name} not found" <-- see: https://github.com/Nonannet/pelfy/issues/1
-                func = self.elf.symbols[name]
-                for r in func.relocations:
+        todo = list(names)
+        walked: set[str] = set()
+        while todo:
+            name = todo.pop()
+            if name not in walked:
+                walked.add(name)
+                for r in self.elf.symbols[name].relocations:
                     sym = self.resolve_section_symbol(r.symbol)
                     if sym.info == 'STT_FUNC':
-                        #print('    ', sym.name, sym.section.type)
                         name_set.add(sym.name)
-                        name_set |= self.get_sub_functions([sym.name])
+                        todo.append(sym.name)
         return name_set
 
     def get_type_size(self, type_name: str) -> int:
