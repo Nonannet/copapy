@@ -230,7 +230,7 @@ def math_program(val: Any) -> list[NumLike]:
                        (cp.sign, SIGNED_VALS),
                        (cp.nn.relu, SIGNED_VALS),
                        (cp.nn.sigmoid, [-20.0, -1.0, 0.0, 2.5, 20.0]),
-                       (cp.get_42, [1.0])]:
+                       (backend.get_42, [1.0])]:
         ret += [func(val(a)) for a in args]
 
     # Integer arguments

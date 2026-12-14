@@ -180,7 +180,6 @@ def get_last_call_in_function(func: pelfy.elf_symbol) -> int:
         # with less than 32 bit and 5 bytes otherwise
         instruction_lengths = 4 if reloc.bits < 32 else 5
         address_field_length = 4
-        #print(f"-> {[r.fields['r_offset'] - func.fields['st_value'] for r in func.relocations]}")
         return reloc.fields['r_offset'] - func.offset_in_section + address_field_length - instruction_lengths
 
 
@@ -223,21 +222,9 @@ class stencil_database():
                                     for s in self.elf.symbols
                                     if s.info == 'STT_FUNC'}
 
-        #self.data = {s.name: strip_function(s)
-        #             for s in self.elf.symbols
-        #             if s.info == 'STT_FUNC'}
-
-        #self.var_size = {s.name: s.fields['st_size']
-        #                 for s in self.elf.symbols
-        #                 if s.info == 'STT_OBJECT'}
         self.byteorder: ByteOrder = self.elf.byteorder
 
         self.thumb_mode = self.elf.symbols['entry_function_shell'].thumb_mode
-
-        #for name in self.function_definitions.keys():
-        #    sym = self.elf.symbols[name]
-        #    sym.relocations
-        #    self.elf.symbols[name].data
 
         self._relocation_cache: dict[tuple[str, bool], list[relocation_entry]] = {}
         self._stencil_cache: dict[str, tuple[int, int, bytes]] = {}
@@ -345,9 +332,8 @@ class stencil_database():
         patches = [patch_entry(t.address + function_offset, t.value + symbol_address, t.mask, t.shift, t.encoding, t.flags)
                    for t in templates]
 
-        # This might be caused by the call in entry_function_shell if not aligned
-        #assert not patches[0].address % 4 or not relocation.pelfy_reloc.type.endswith('_ABS32'), \
-        #    'R_ARM_ABS32 patched data like literals needs to be 4 Byte aligned'
+        # Data patched by R_ARM_ABS32 (e.g. literals) should be 4 byte aligned; not
+        # checked, because the call in entry_function_shell can be unaligned
 
         return patches
 
@@ -359,7 +345,6 @@ class stencil_database():
         # calculate address of the first byte to patch relative
         # to the start of the code memory:
         patch_offset = pr.fields['r_offset'] - relocation.function_offset - relocation.start + function_offset
-        #print(f"xx {pr.fields['r_offset'] - relocation.function_offset} {relocation.target_symbol_name=} {pr.fields['r_offset']=} {relocation.function_offset=} {relocation.start=} {function_offset=}")
 
         # S + A, the runner adds the start address of the code or data memory
         value = symbol_address + add_sign_int32(pr.fields['r_addend'])
@@ -380,7 +365,6 @@ class stencil_database():
             value = symbol_address + add_sign_int32(hi.fields['r_addend']) + pr.fields['r_offset'] - hi.fields['r_offset']
             flags |= PatchFlag.PC_REL
 
-        #print("------- reloc ", pr.type, pr.target_section.name, pr.symbol.name)
 
         if pr.type.endswith('64_PC32') or pr.type.endswith('64_PLT32') or pr.type == 'R_386_PC32':
             # R_X86_64_PC32, R_X86_64_PLT32 & R_386_PC32
@@ -587,10 +571,6 @@ class stencil_database():
     def get_type_size(self, type_name: str) -> int:
         """Returns the size of a variable type in bytes."""
         return {'int': 4, 'float': 4, 'byte': 1}[type_name]
-
-    def get_symbol_size(self, name: str) -> int:
-        """Returns the size of a specified symbol name."""
-        return self.elf.symbols[name].fields['st_size']
 
     def get_symbol_offset(self, name: str) -> int:
         """Returns the offset of a specified symbol in the section."""

@@ -319,8 +319,6 @@ def add_load_ops(node_list: list[Node]) -> Generator[tuple[Net | None, Node], No
         elif not isinstance(node, HeadNode | ArrayConst | ArrayDelay | ArrayElement):
             for i, net in enumerate(node.args):
                 if id(net) != id(registers[i]):  # TODO: consider register swap and commutative ops
-                    #if net in registers:
-                    #    print('x  swap registers')
                     type_list = ['int' if r is None else transl_type(r.dtype) for r in registers]
                     new_node = Op(f"load_{transl_type(net.dtype)}_reg{i}_" + '_'.join(type_list), [])
                     yield net, new_node
@@ -347,7 +345,6 @@ def add_store_ops(net_node_list: list[tuple[Net | None, Node]], const_nets: list
     # Initialize set of nets with constants
     stored_nets = set(const_nets)
 
-    #assert all(node.name.startswith('load_') for net, node in net_node_list if net)
     read_back_nets = {
         net for net, node in net_node_list
         if net and node.name.startswith('load_')}
@@ -383,7 +380,6 @@ def add_store_ops(net_node_list: list[tuple[Net | None, Node]], const_nets: list
             registers[0] = net
             if len(node.args) > 1:
                 registers[1] = node.args[1]
-            #print("* reg", node.name, [transl_type(r.dtype) if r else 'int' for r in registers])
 
             if net in read_back_nets and net not in stored_nets and \
                not isinstance(net.source, ArrayOp | ArrayElement):  # these are already in memory
@@ -432,10 +428,6 @@ def get_data_layout(variable_list: Iterable[Net], sdb: stencil_database, offset:
         offset += lengths
 
     return object_list, offset
-
-
-#def get_target_sym_lookup(function_names: Iterable[str], sdb: stencil_database) -> dict[str, patch_entry]:
-#    return {patch.target_symbol_name: patch for name in set(function_names) for patch in sdb.get_patch_positions(name)}
 
 
 def get_section_layout(section_indexes: Iterable[int], sdb: stencil_database, offset: int = 0) -> tuple[list[tuple[int, int, int]], int]:
@@ -624,7 +616,6 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
                 dw.write_int(start)
                 dw.write_int(lengths)
                 dw.write_value(net.source.value, lengths)
-                #print(f'+ {net.dtype} {net.source.value}')
             elif isinstance(net.source, ArrayConst | ArrayDelay):
                 dw.write_com(binw.Command.COPY_DATA)
                 dw.write_int(start)
@@ -662,14 +653,12 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
         entry_points.append(offset + sdb.thumb_mode)
         data = sdb.get_function_code('entry_function_shell', 'start')
         data_list.append(data)
-        #print(f"* entry_function_shell ({offset}) " + ' '.join(f'{d:02X}' for d in data))
         offset += len(data)
 
         for associated_net, node in p.extended_output_ops:
             assert node.name in sdb.stencil_definitions, f"- Warning: {node.name} stencil not found"
             data = sdb.get_stencil_code(node.name)
             data_list.append(data)
-            #print(f"* {node.name} ({offset}) " + ' '.join(f'{d:02X}' for d in data))
 
             for reloc in sdb.get_relocations(node.name, stencil=True):
                 if reloc.target_in_code:
@@ -678,7 +667,6 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
                     patches = sdb.get_patch(reloc, label_addr, offset, binw.PatchFlag.CODE)
 
                 elif reloc.target_symbol_info in ('STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'):
-                    #print('-- ' + reloc.target_symbol_name + ' // ' + node.name)
                     if reloc.target_symbol_name.startswith('ref_'):
                         # Patch addresses of array op arguments (ref_arg<n>) and result (ref_out)
                         assert isinstance(node, ArrayOp), f"Memory reference in non array op {node.name}"
@@ -688,7 +676,6 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
                     elif reloc.target_symbol_name.startswith('dummy_'):
                         # Patch for write and read addresses to/from heap variables
                         assert associated_net, f"Relocation found but no net defined for operation {node.name}"
-                        #print(f"Patch for write and read addresses to/from heap variables: {node.name} {patch.target_symbol_info} {patch.target_symbol_name}")
                         obj_addr = object_addr_lookup[associated_net]
                         patches = sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
                     elif reloc.target_symbol_name.startswith('result_'):
@@ -699,12 +686,10 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
                         assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {node.name} missing: {reloc.pelfy_reloc.symbol.name}"
                         obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
                         patches = sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
-                        #print('* constants stancils', patch.type, patch.patch_address, binw.Command.PATCH_OBJECT, node.name)
 
                 elif reloc.target_symbol_info == 'STT_FUNC':
                     func_addr = func_addr_lookup[reloc.target_symbol_name]
                     patches = sdb.get_patch(reloc, func_addr, offset, binw.PatchFlag.CODE)
-                    #print(patch.type, patch.addr, binw.Command.PATCH_FUNC, node.name, '->', patch.target_symbol_name)
                 else:
                     raise ValueError(f"Unsupported: {node.name} {reloc.target_symbol_info} {reloc.target_symbol_name}")
 
@@ -736,7 +721,6 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
 
     # Patch aux functions
     for name, start in func_addr_lookup.items():
-        #print('--> ', name, list(sdb.get_relocations(name)))
         for reloc in sdb.get_relocations(name):
 
             if not reloc.target_section_index:
@@ -753,15 +737,12 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
 
             elif reloc.target_symbol_info in {'STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'}:
                 # Patch constants/variable addresses on heap
-                #print('--> DATA ', name, reloc.pelfy_reloc.symbol, reloc.pelfy_reloc.symbol.info, reloc.pelfy_reloc.symbol.section.name)
                 assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {name} missing: {reloc.pelfy_reloc.symbol.name}"
                 obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
                 patch_list.extend(sdb.get_patch(reloc, obj_addr, start, binw.PatchFlag.DATA))
 
             elif reloc.target_symbol_info == 'STT_FUNC':
-                #print('--> FUNC', name, reloc.pelfy_reloc.symbol.name, reloc.pelfy_reloc.symbol.info, reloc.pelfy_reloc.symbol.section.name)
                 func_addr = func_addr_lookup[reloc.target_symbol_name]
-                #print(f'    FUNC {func_addr=}     {start=}')
                 patch_list.extend(sdb.get_patch(reloc, func_addr, start, binw.PatchFlag.CODE))
 
             else:

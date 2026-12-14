@@ -430,7 +430,7 @@ def tanh(x: Any) -> Any:
     return math.tanh(x)
 
 
-# Debug test function
+# Debug test stencil, exported by copapy.backend
 @overload
 def get_42(x: float | int) -> float: ...
 @overload
