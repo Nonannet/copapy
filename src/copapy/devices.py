@@ -1,6 +1,5 @@
 """Descriptions of the devices copapy programs can be deployed to with
 SerialTarget"""
-from types import SimpleNamespace as _SimpleNamespace
 
 
 class Device():

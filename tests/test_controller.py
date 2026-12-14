@@ -58,21 +58,21 @@ YS = [0.0, 0.2, 0.5, 0.7, 0.9, 1.0, 1.2, 1.8, 2.5, 2.9, 3.1, 3.0, 2.0, 0.5, -1.0
 ENABLE = [False] * 3 + [True] * 7 + [False] * 4 + [True] * 6
 
 CASES: list[dict[str, Any]] = [
-    dict(kp=2.0),
-    dict(kp=2.0, ki=5.0),
-    dict(kp=2.0, kd=0.1),
-    dict(kp=2.0, ki=5.0, kd=0.1, tf=0.02),
-    dict(kp=2.0, ki=5.0, kd=0.1, tf=0.02, b=0.5, c=1.0, feedforward=0.3, default_out=0.2),
-    dict(kp=1.5, ki=20.0, out_min=-1.0, out_max=1.0),
-    dict(kp=1.5, ki=20.0, out_min=-1.0, out_max=1.0, tt=0.05),
-    dict(kp=1.5, ki=20.0, kd=0.05, tf=0.01, out_max=2.0, dt=0.05),
-    dict(kp=2.0, default_out=0.5),
+    {'kp': 2.0},
+    {'kp': 2.0, 'ki': 5.0},
+    {'kp': 2.0, 'kd': 0.1},
+    {'kp': 2.0, 'ki': 5.0, 'kd': 0.1, 'tf': 0.02},
+    {'kp': 2.0, 'ki': 5.0, 'kd': 0.1, 'tf': 0.02, 'b': 0.5, 'c': 1.0, 'feedforward': 0.3, 'default_out': 0.2},
+    {'kp': 1.5, 'ki': 20.0, 'out_min': -1.0, 'out_max': 1.0},
+    {'kp': 1.5, 'ki': 20.0, 'out_min': -1.0, 'out_max': 1.0, 'tt': 0.05},
+    {'kp': 1.5, 'ki': 20.0, 'kd': 0.05, 'tf': 0.01, 'out_max': 2.0, 'dt': 0.05},
+    {'kp': 2.0, 'default_out': 0.5},
 ]
 
 ENABLE_CASES: list[dict[str, Any]] = [
-    dict(kp=2.0, ki=5.0, kd=0.1, tf=0.02, default_out=0.4),
-    dict(kp=1.5, ki=20.0, out_min=-1.0, out_max=1.0, default_out=1.5),
-    dict(kp=2.0, kd=0.1, default_out=-0.3),
+    {'kp': 2.0, 'ki': 5.0, 'kd': 0.1, 'tf': 0.02, 'default_out': 0.4},
+    {'kp': 1.5, 'ki': 20.0, 'out_min': -1.0, 'out_max': 1.0, 'default_out': 1.5},
+    {'kp': 2.0, 'kd': 0.1, 'default_out': -0.3},
 ]
 
 

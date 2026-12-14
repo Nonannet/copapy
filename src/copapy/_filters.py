@@ -21,7 +21,7 @@ def _1d_input(x: Any) -> ArrayType[Any] | array[Any]:
     if x.ndim != 1:
         raise ValueError(f"Function requires a 1D input, got shape {x.shape}")
     if not x.shape[0]:
-        raise ValueError(f"Function for an empty input is not defined")
+        raise ValueError("Function for an empty input is not defined")
     return x
 
 

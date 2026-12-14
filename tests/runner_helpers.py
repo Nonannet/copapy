@@ -481,8 +481,8 @@ def array_test_values() -> tuple[list[NumLike], list[NumLike]]:
 
     add(put(fa, fs, i_s, 1), [1.5 if i == 3 else p for i, p in enumerate(fa)])
     add(put(ia, cp.array([7, 8]), i_s, 2), [7 if i == 6 else 8 if i == 7 else p for i, p in enumerate(ia)])
-    add(roll(fa, i_s), [p for p in fa[3:] + fa[:3]])
-    add(roll(ia, i_s + 7), [p for p in ia[10:] + ia[:10]])
+    add(roll(fa, i_s), fa[3:] + fa[:3])
+    add(roll(ia, i_s + 7), ia[10:] + ia[:10])
 
     return ret_test, ret_ref
 
