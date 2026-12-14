@@ -3,10 +3,12 @@ connected over a serial port. The command stream is sent in frames with
 checksum, the runner answers with binary messages, see
 docs/source/runner_transfer.md for the protocol."""
 import binascii
+import bisect
+import itertools
 import struct
 from collections import deque
 import zlib
-from typing import Any, Protocol
+from typing import Any, Iterable, Protocol
 from . import _binwrite as binw
 from ._basic_types import stencil_db_from_package
 from ._tasks import Task, _TaskTarget
@@ -33,6 +35,26 @@ IO_KINDS = ('gpio_in', 'gpio_out', 'pwm_out', 'encoder_in', 'adc_in')
 # Frames are sent again after these errors of the runner (timeout, checksum)
 _RETRY_ERRORS = (1, 2)
 _RETRIES = 3
+
+# Memory ranges with at most this gap in bytes are read with one READ_MEM
+# command (the gap costs less than a READ_MEM command of 12 bytes)
+_READ_GAP = 16
+
+
+def merge_ranges(ranges: Iterable[tuple[int, int]], gap: int = 0) -> list[tuple[int, int]]:
+    """Merges overlapping or close memory ranges (address, size)
+
+    Returns:
+        Sorted, disjoint ranges covering all given ranges
+    """
+    merged: list[tuple[int, int]] = []
+    for addr, size in sorted(set(ranges)):
+        if merged and addr <= merged[-1][0] + merged[-1][1] + gap:
+            start, lengths = merged[-1]
+            merged[-1] = (start, max(lengths, addr + size - start))
+        else:
+            merged.append((addr, size))
+    return merged
 
 
 class Connection(Protocol):
@@ -167,6 +189,8 @@ def find_port(device: Device) -> str:
 class SerialTarget(_TaskTarget):
     """Target on a device running the Zephyr runner, connected over a serial
     port. The periodic tasks run in real time on the device after run()."""
+    _batch_reads = True  # read_value reads all values with one command stream
+
     def __init__(self, port: str | None = None, device: Device = teensy41, optimization: str = 'O3',
                  timeout: float = 10.0, connection: Connection | None = None) -> None:
         """Connect to a device.
@@ -266,14 +290,29 @@ class SerialTarget(_TaskTarget):
                 raise RuntimeError(f"Runner error: {reason}, output: {list(self.output)[-10:]}")
 
     def _read_mem(self, addr: int, lengths: int) -> bytes:
+        return self._read_mems([(addr, lengths)])[0]
+
+    def _read_mems(self, ranges: list[tuple[int, int]]) -> list[bytes]:
+        """Reads all ranges with one command stream, close ranges are
+        merged into one READ_MEM command"""
+        merged = merge_ranges(ranges, _READ_GAP)
         dw = binw.data_writer(self.sdb.byteorder)
-        dw.write_com(binw.Command.READ_MEM)
-        dw.write_int(addr)
-        dw.write_int(lengths)
+        for addr, lengths in merged:
+            dw.write_com(binw.Command.READ_MEM)
+            dw.write_int(addr)
+            dw.write_int(lengths)
         self._data = bytearray()
         self._send(dw)
-        assert len(self._data) == lengths
-        return bytes(self._data)
+        assert len(self._data) == sum(lengths for _, lengths in merged)
+
+        starts = [addr for addr, _ in merged]
+        offsets = list(itertools.accumulate((lengths for _, lengths in merged), initial=0))
+        ret: list[bytes] = []
+        for addr, lengths in ranges:
+            i = bisect.bisect_right(starts, addr) - 1
+            pos = offsets[i] + addr - starts[i]
+            ret.append(bytes(self._data[pos:pos + lengths]))
+        return ret
 
     def deploy(self, *tasks: Any) -> None:
         """Compiles the tasks for the device and loads them. Previously
