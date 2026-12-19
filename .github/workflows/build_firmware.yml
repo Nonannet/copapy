@@ -51,13 +51,20 @@ jobs:
           west config manifest.project-filter -- '-.*,+cmsis,+cmsis_6,+hal_nxp'
           west update --narrow -o=--depth=1
 
+      # Before the SDK installation: west sdk requires patool
+      - name: Install Zephyr Python requirements
+        run: pip install -r "$ZEPHYR_WORKSPACE/zephyr/scripts/requirements-base.txt"
+
       - name: Install Zephyr SDK (ARM toolchain)
         if: steps.cache.outputs.cache-hit != 'true'
         working-directory: ${{ env.ZEPHYR_WORKSPACE }}
-        run: west sdk install --version "$ZEPHYR_SDK_VERSION" -b "$ZEPHYR_SDK_DIR" -t arm-zephyr-eabi
-
-      - name: Install Zephyr Python requirements
-        run: pip install -r "$ZEPHYR_WORKSPACE/zephyr/scripts/requirements-base.txt"
+        # Authenticated GitHub API requests, the limit for anonymous requests
+        # is shared with other jobs on the runner IP
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          west sdk install --version "$ZEPHYR_SDK_VERSION" -b "$ZEPHYR_SDK_DIR" -t arm-zephyr-eabi \
+            --personal-access-token "$GITHUB_TOKEN"
 
       - name: Build runner for Teensy 4.1
         run: |
