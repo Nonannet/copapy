@@ -29,9 +29,12 @@
  *               new one
  *            1: reset the device
  *            2: enter the bootloader, Teensy only
+ *            3: request the description of the runner, answered by MSG_INFO
  *            answered by MSG_CONTROL with the code before it is executed
+ *            (except 3)
  *
- * Bytes in front of a magic are ignored. After start up MSG_READY is sent.
+ * Bytes in front of a magic are ignored. After start up MSG_READY is sent
+ * with the description of the runner (info_t, as MSG_INFO).
  * Text written to stdout is sent in MSG_TEXT messages, the data of READ_MEM
  * in MSG_DATA messages.
  *
@@ -73,6 +76,23 @@ static const uint8_t frame_magic[3] = {'C', 'P', 'Y'};
 #define CONTROL_ABORT      0
 #define CONTROL_RESET      1
 #define CONTROL_BOOTLOADER 2
+#define CONTROL_INFO       3
+
+/* Description of the runner (MSG_READY, MSG_INFO) */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BIG_ENDIAN), "info_t is sent in CPU byte order");
+BUILD_ASSERT(sizeof(info_t) == 68, "info_t must not contain padding");
+BUILD_ASSERT(sizeof(CONFIG_COPARUN_ARCH) > 1, "CONFIG_COPARUN_ARCH not set for this CPU");
+BUILD_ASSERT(sizeof(CONFIG_COPARUN_ARCH) - 1 <= sizeof(((info_t *)0)->arch), "CONFIG_COPARUN_ARCH too long");
+BUILD_ASSERT(sizeof(CONFIG_BOARD) - 1 <= sizeof(((info_t *)0)->board), "CONFIG_BOARD too long for info_t");
+
+static const info_t runner_info = {
+    .protocol_major = PROTOCOL_MAJOR,
+    .protocol_minor = PROTOCOL_MINOR,
+    .tick_us = 1000000 / CONFIG_SYS_CLOCK_TICKS_PER_SEC,
+    .frame_size = CONFIG_COPARUN_MAX_FRAME_SIZE,
+    .arch = CONFIG_COPARUN_ARCH,
+    .board = CONFIG_BOARD,
+};
 
 RING_BUF_DECLARE(rx_ring, CONFIG_COPARUN_RX_RING_SIZE);
 static K_SEM_DEFINE(rx_sem, 0, 1);
@@ -299,6 +319,10 @@ static void process_control_frame(void) {
             break;
 #endif
 
+        case CONTROL_INFO:
+            send_message(MSG_INFO, &runner_info, sizeof(runner_info));
+            break;
+
         default:
             send_byte(MSG_ERROR, ERR_CONTROL_CODE);
             break;
@@ -315,7 +339,7 @@ int main(void) {
     uart_irq_rx_enable(uart_dev);
     __stdout_hook_install(stdout_write);
 
-    send_byte(MSG_READY, PROTOCOL_VERSION);
+    send_message(MSG_READY, &runner_info, sizeof(runner_info));
 
     for (;;) {
         if (wait_for_magic() == FRAME_TYPE_STREAM) {

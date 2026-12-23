@@ -18,8 +18,8 @@ from typing import Sequence
 import pytest
 
 from copapy import devices
-from copapy._serial import (CONTROL_ABORT, CONTROL_RESET, MSG_CONTROL, MSG_DONE, MSG_READY, Connection,
-                            MessageReader, control_frame, frame, open_serial_port)
+from copapy._serial import (CONTROL_ABORT, CONTROL_RESET, MSG_CONTROL, MSG_DONE, MSG_READY, PROTOCOL_MAJOR,
+                            Connection, MessageReader, control_frame, frame, open_serial_port, parse_info)
 from runner_helpers import check_for_qemu, qemu_command, run_runner_test
 
 RUNNER = 'build/runner/coparun-zephyr-mps2_an500.elf'
@@ -116,7 +116,8 @@ def run_zephyr_program(runner: str, path: str, qemu: Sequence[str] = ()) -> str 
         try:
             con = PipeConnection(proc)
             rx = MessageReader(con, lines)
-            read_until(rx, MSG_READY)
+            info = parse_info(read_until(rx, MSG_READY))
+            assert (info.protocol[0], info.board, info.arch) == (PROTOCOL_MAJOR, DEVICE.name, ARCH)
             ret = send_stream(con, rx, data)
             proc.stdin.write(control_frame(CONTROL_RESET))  # terminates qemu (-no-reboot)
             proc.stdin.flush()

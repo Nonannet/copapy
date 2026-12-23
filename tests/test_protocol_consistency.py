@@ -28,12 +28,12 @@ def c_defines(path: Path, prefix: str = '') -> dict[str, int]:
 
 
 def c_struct(path: Path, name: str) -> list[tuple[str, str]]:
-    """Fields (name, struct format char) of a typedef struct"""
+    """Fields (name, struct format) of a typedef struct, char arrays as 'Ns'"""
     text = _strip_comments(path.read_text())
     m = re.search(r'typedef\s+struct\s+\w*\s*\{([^{}]*)\}\s*' + name + r'\s*;', text, flags=re.S)
     assert m, f"{name} not found in {path.name}"
-    fields = re.findall(r'(\w+)\s+(\w+)\s*;', m.group(1))
-    return [(field, _C_TYPES[ctype]) for ctype, field in fields]
+    fields = re.findall(r'(\w+)\s+(\w+)\s*(?:\[(\d+)\])?\s*;', m.group(1))
+    return [(field, f'{size}s' if ctype == 'char' and size else _C_TYPES[ctype]) for ctype, field, size in fields]
 
 
 def test_commands():
@@ -93,3 +93,13 @@ def test_task_fields():
 ])
 def test_record_formats(struct_name: str, py_format: str):
     assert py_format == ''.join(fmt for _, fmt in c_struct(TASKS_H, struct_name))
+
+
+def test_protocol_version():
+    c_ver = c_defines(PROTOCOL_H, 'PROTOCOL_')
+    assert c_ver == {'PROTOCOL_MAJOR': _serial.PROTOCOL_MAJOR, 'PROTOCOL_MINOR': _serial.PROTOCOL_MINOR}
+
+
+def test_info_fields():
+    py_fields = [(n, f) for n, f in zip(_serial.INFO_FIELDS, re.findall(r'\d*\D', _serial.INFO_FORMAT[1:]), strict=True)]
+    assert py_fields == c_struct(PROTOCOL_H, 'info_t')

@@ -12,15 +12,16 @@ There are two directions:
   *control frames*.
 - **Runner → host (backchannel):** binary *messages*. These carry all output
   of the runner: answers to frames, data read from the device memory, the list
-  of I/O channels and the runner's text output.
+  of I/O channels, the description of the runner and the runner's text output.
 
 ## Byte order
 
 There are two byte orders:
 
 - **Fixed little endian** for all fields of the transport layer: frame
-  length and CRC-32, control code, message CRC-16 and the `uint16` channel
-  number of `IO`. These fields are the same on every target.
+  length and CRC-32, control code, message CRC-16, the `uint16` channel
+  number of `IO` and the runner description of `READY` and `INFO`. These
+  fields are the same on every target.
 - **Target byte order** (`sdb.byteorder` of the stencil database, i.e. the
   byte order of the device's CPU) for the content: the command stream inside
   stream frames (command words and arguments, written by
@@ -32,6 +33,42 @@ arrives in the target byte order, as the values are stored on the device. The
 host decodes it with the target byte order (`read_value`, task statistics).
 
 All other message payloads are single bytes or text and have no byte order.
+
+## Protocol version and runner description
+
+The protocol has a major and a minor version (`PROTOCOL_MAJOR`,
+`PROTOCOL_MINOR` in `protocol.h` and `copapy._serial`). It covers the
+framing, the messages and the command stream (`runmem.h`, `tasks.h`). A
+change that breaks the compatibility with older hosts or runners increases
+the major version, an addition (e.g. a new command) the minor version. The
+host refuses runners with another major version and uses the minor version
+to decide which additions it can use.
+
+The runner describes itself with an `info_t` record (68 bytes, little
+endian), the payload of `READY` and `INFO`:
+
+| Offset | Size | Field                                                       |
+|--------|------|-------------------------------------------------------------|
+| 0      | 2    | `uint16` protocol major version (currently 2)               |
+| 2      | 2    | `uint16` protocol minor version (currently 0)               |
+| 4      | 4    | `uint32` tick of the real-time execution in µs (`1000000 / CONFIG_SYS_CLOCK_TICKS_PER_SEC`) |
+| 8      | 4    | `uint32` maximum frame size (`CONFIG_COPARUN_MAX_FRAME_SIZE`) |
+| 12     | 24   | Stencil architecture (`CONFIG_COPARUN_ARCH`), e.g. `armv7mthumb_fpv5` |
+| 36     | 32   | Board name (`CONFIG_BOARD`, without qualifiers), e.g. `teensy41` |
+
+The strings are padded with zeros; a string of the full length has no
+terminating zero. A later minor version may append fields, so the host
+ignores bytes after the record.
+
+When it connects, `SerialTarget` sends an abort followed by an info request
+(control code 3). From the answer it builds its `Device` (the stencils are
+selected by the architecture) and checks the version. If a device was
+requested, it also checks the board and the architecture. Runners before
+protocol 2 answer the info request with `ERROR` code 4. Without a given
+port, `SerialTarget` sends the info request to all serial ports with the USB
+ids of the runners (`copapy.devices.USB_IDS`) and selects the runner of the
+requested device, or the only runner. `copapy.devices.scan()` lists the
+runners found this way.
 
 ## Host → runner
 
@@ -61,6 +98,7 @@ host does not send the next frame until that answer has arrived.
 | 0    | Abort: drop the current command stream; the next frame starts a new one |
 | 1    | Reset the device                                                 |
 | 2    | Enter the bootloader (Teensy only)                               |
+| 3    | Request the runner description, answered by `INFO` (no `CONTROL`) |
 
 The runner sends `CONTROL` with the code before it carries out the action.
 The runner ignores bytes in front of a magic. That lets a new host session
@@ -87,13 +125,14 @@ and `binascii.crc_hqx(…, 0)` in Python.
 
 | Type   | Name      | Payload                                                       | Sent                                          |
 |--------|-----------|---------------------------------------------------------------|-----------------------------------------------|
-| `0x01` | `READY`   | `uint8` protocol version (currently 1)                        | Once after the runner starts                  |
+| `0x01` | `READY`   | Runner description (`info_t`)                                 | Once after the runner starts                  |
 | `0x02` | `DONE`    | `int8` parser state flag                                      | After each processed stream frame             |
 | `0x03` | `ERROR`   | `uint8` error code                                            | Instead of `DONE` if the frame was invalid    |
 | `0x04` | `CONTROL` | `uint8` control code                                          | Answer to a control frame                     |
 | `0x05` | `DATA`    | 1…255 bytes of data memory, target byte order                 | `READ_MEM`, as many messages as needed        |
 | `0x06` | `TEXT`    | 1…255 bytes of text output                                    | Output of the runner (`printf`, logging)      |
 | `0x07` | `IO`      | `uint16` channel (little endian), `uint8` kind, name (UTF-8, no terminator) | `LIST_IO`, one message per channel |
+| `0x08` | `INFO`    | Runner description (`info_t`)                                 | Answer to control code 3                      |
 
 `DONE` state flags (`STATE_FLAG_*` in `runmem.h`):
 
@@ -159,7 +198,7 @@ A `read_value` of a 32-bit value (`READ_MEM` + `END_COM`) is answered with
 ### Examples
 
 ```
-READY, version 1            ca 01 01 ff 01 5a 52
+CONTROL, abort              ca 04 01 fa 00 cb 01
 DONE, END_COM reached       ca 02 01 fc 01 d5 9c
 DATA, float 1.5 (LE target) ca 05 04 fe 00 00 c0 3f 10 5e
 DATA, float 1.5 (BE target) ca 05 04 fe 3f c0 00 00 08 51
