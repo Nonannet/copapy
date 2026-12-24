@@ -33,7 +33,7 @@ The Copapy framework also includes a runner as a Python module built from the sa
 
 The computation engine is fully functional - for all above mentioned target architectures - and available for testing and experimentation simply by installing the package.
 
-Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing: a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7).
+Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing: a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7), the Raspberry Pi Pico 2 (RP2350, Cortex-M33) and the ESP32-P4 (RISC-V).
 
 Values of periodic tasks are signals in concept: one value per run of the task. `cp.delay`, `cp.integrate`, `cp.rate` and `cp.feedback` operate on these signals without side effects. Their state is kept in the memory of the task, `cp.dt` is the period of the task. Orientations as quaternions are integrated from angular velocities by `cp.integrate_rotation(gyro)`, `cp.angular_rate(q)` is the angular velocity of an orientation:
 
@@ -292,7 +292,7 @@ For more complex operations - where inlining is less useful - stencils call a no
             e: R_X86_64_PLT32    result_float-0x4
 ```
 
-Unlike stencils, non-stencil functions like `sinf` are not stripped and do not need to be tail-call-optimizable. These functions can be provided as C code and compiled together with the stencils or can be object files like in the case of `sinf` compiled from C and assembly code and merged into the stencil object files. Math functions like `sinf` are currently provided by the MUSL C library, with architecture-specific optimizations. For the Cortex-M targets with a single precision FPU most math functions are based on CMSIS-DSP instead, which avoids the software emulated double precision arithmetic of the MUSL functions. 
+Unlike stencils, non-stencil functions like `sinf` are not stripped and do not need to be tail-call-optimizable. These functions can be provided as C code and compiled together with the stencils or can be object files like in the case of `sinf` compiled from C and assembly code and merged into the stencil object files. Math functions like `sinf` are provided by the libm of picolibc, compiled from source with the compiler and the flags of each target (`tools/build_stencils.sh`). For the microcontroller targets without double precision FPU (e.g. Cortex-M4, M7, M33) most math functions are based on CMSIS-DSP instead, which costs precision but gains significant performance (`stencils/cmsis_libm.c`). 
 
 Array operations use the same mechanism. Instead of passing operands in registers, an array stencil accesses its operands and its result in heap memory through placeholder symbols, which are patched to the actual addresses. The loop over the elements is in a non-stencil function shared by all stencils of that operation:
 
@@ -349,10 +349,10 @@ Download the latest binaries from GitHub:
 python tools/get_binaries.py
 ```
 
-Build the binaries from source on Linux:
+Or build the binaries from source on Linux, the sources of the math libraries are fetched automatically. The targets are listed in `tools/build_stencils.sh` (all toolchains are in the image `tools/cross_compiler_unix/Dockerfile`).
 
 ```bash
-bash tools/build.sh
+bash tools/build.sh x86_64
 ```
 
 Run the tests:
@@ -366,6 +366,8 @@ The runner for the Zephyr RTOS (`targets/zephyr`) is built in a Zephyr workspace
 ```bash
 bash tools/build_zephyr.sh mps2/an500  # Cortex-M7 in qemu-system-arm
 bash tools/build_zephyr.sh teensy41    # Teensy 4.1, runner on the USB port
+bash tools/build_zephyr.sh rpi_pico2/rp2350a/m33  # Pico 2, runner on the USB port
+bash tools/build_zephyr.sh esp32p4x_function_ev_board/esp32p4/hpcore  # ESP32-P4, runner on UART0
 ```
 
 The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it in qemu (path of `qemu-system-arm` in the environment variable `QEMU_SYSTEM_ARM`) or on a board (serial port in `COPARUN_SERIAL_PORT`).

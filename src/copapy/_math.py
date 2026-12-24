@@ -224,7 +224,7 @@ def sin(x: Any) -> Any:
         x: Input value
 
     Returns:
-        Square root of x
+        Sine of x
     """
     if isinstance(x, value):
         return add_op('sin', [x])
@@ -430,7 +430,7 @@ def tanh(x: Any) -> Any:
     return math.tanh(x)
 
 
-# Debug test function
+# Debug test stencil, exported by copapy.backend
 @overload
 def get_42(x: float | int) -> float: ...
 @overload

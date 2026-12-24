@@ -1,57 +1,67 @@
 """Descriptions of the devices copapy programs can be deployed to with
-SerialTarget"""
-from types import SimpleNamespace as _SimpleNamespace
+SerialTarget. A SerialTarget gets the description from the runner, the
+descriptions here are used to select a device and to compile for a device
+without connecting to it."""
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from ._serial import RunnerInfo
 
-class MemRegion():
-    """Memory region of a device
-
-    Attributes:
-        name: Name of the region
-        start: Start address
-        size: Size in bytes
-    """
-    def __init__(self, name: str, start: int, size: int) -> None:
-        self.name = name
-        self.start = start
-        self.size = size
-
-    def __repr__(self) -> str:
-        return f"MemRegion({self.name}, 0x{self.start:08X}, {self.size})"
+# USB ids (vendor, product) of the serial ports of the runners, ports with
+# these ids are searched for runners if no port is specified.
+# TODO: product id of pid.codes (vendor 0x1209) for the copapy runners;
+# 0x2FE3:0x0004 is the Zephyr default (CONFIG_CDC_ACM_SERIAL_VID/PID) used by
+# older firmware, kept for compatibility.
+USB_IDS: list[tuple[int, int]] = [(0x2FE3, 0x0004)]
 
 
 class Device():
     """Device running the Zephyr runner (targets/zephyr)
 
     Attributes:
-        name: Name of the device (board name of Zephyr)
+        name: Board name (CONFIG_BOARD of Zephyr, without qualifiers)
         arch: Architecture of the stencils
         tick: Tick of the real-time execution in seconds, the periods of the
             tasks must be multiples of it (CONFIG_SYS_CLOCK_TICKS_PER_SEC)
         frame_size: Maximum size of the command stream in a frame
             (CONFIG_COPARUN_MAX_FRAME_SIZE)
-        usb_id: USB vendor and product id for finding the serial port
-        mem: Memory regions by name as attributes
     """
-    def __init__(self, name: str, arch: str, tick: float = 1e-4, frame_size: int = 4096,
-                 usb_id: tuple[int, int] | None = None, mem: tuple[MemRegion, ...] = ()) -> None:
+    def __init__(self, name: str, arch: str, tick: float = 1e-4, frame_size: int = 4096) -> None:
         self.name = name
         self.arch = arch
         self.tick = tick
         self.frame_size = frame_size
-        self.usb_id = usb_id
-        self.mem = _SimpleNamespace(**{m.name: m for m in mem})
 
     def __repr__(self) -> str:
         return f"Device({self.name})"
 
 
+def scan(timeout: float = 2.0) -> 'list[RunnerInfo]':
+    """Searches runners on the serial ports with the USB ids of the runners
+    (USB_IDS), requires pyserial. Ports that do not answer as a runner are
+    skipped.
+
+    Arguments:
+        timeout: Time to wait for the answer of each port in seconds
+
+    Returns:
+        Descriptions of the runners found, with their port
+    """
+    from ._serial import scan_ports
+    return [info for info, _ in scan_ports(timeout) if info is not None]
+
+
 # Teensy 4.1 (NXP i.MX RT1062, Cortex-M7), runner on its USB serial port
-teensy41 = Device('teensy41', 'armv7mthumb_fpv5', usb_id=(0x2FE3, 0x0004), mem=(
-    MemRegion('ITCM', 0x00000000, 0x20000),
-    MemRegion('DTCM', 0x20000000, 0x20000),
-    MemRegion('OCRAM2', 0x20200000, 0x80000),
-    MemRegion('OCRAM', 0x20280000, 0x40000)))
+teensy41 = Device('teensy41', 'armv7mthumb_fpv5')
+
+# Raspberry Pi Pico 2 (RP2350, Cortex-M33 with FPv5-SP), runner on its USB
+# serial port
+rpi_pico2 = Device('rpi_pico2', 'armv8mthumb')
+
+# ESP32-P4 (chip revision v3.x) HP core, RV32IMAFC with single precision FPU,
+# runner on UART0. The board connects UART0 over a generic USB-UART bridge
+# (e.g. CH343), the port must be specified.
+esp32p4 = Device('esp32p4x_function_ev_board', 'riscv32imafc')
 
 # Arm MPS2 board with Cortex-M7, used in qemu (qemu-system-arm -M mps2-an500)
-mps2_an500 = Device('mps2_an500', 'armv7mthumb_fpv5')
+mps2_an500 = Device('mps2', 'armv7mthumb_fpv5')

@@ -3,36 +3,71 @@ connected over a serial port. The command stream is sent in frames with
 checksum, the runner answers with binary messages, see
 docs/source/runner_transfer.md for the protocol."""
 import binascii
+import bisect
+import itertools
 import struct
 from collections import deque
 import zlib
-from typing import Any, Protocol
+from typing import Any, Iterable, NamedTuple, Protocol
 from . import _binwrite as binw
 from ._basic_types import stencil_db_from_package
 from ._tasks import Task, _TaskTarget
-from .devices import Device, teensy41
+from .devices import USB_IDS, Device
 from ._io import IoChannel, IoChannels
 
 CONTROL_ABORT = 0
 CONTROL_RESET = 1
 CONTROL_BOOTLOADER = 2
+CONTROL_INFO = 3
+
+# Version of the protocol of the runner (targets/zephyr/src/protocol.h):
+# runners with another major version are not supported, the minor version
+# tells which additions the runner supports
+PROTOCOL_MAJOR = 2
+PROTOCOL_MINOR = 0
+
+# Description of the runner (info_t), later minor versions may append fields
+INFO_FIELDS = ('protocol_major', 'protocol_minor', 'tick_us', 'frame_size', 'arch', 'board')
+INFO_FORMAT = '<HHII24s32s'
 
 # Messages of the runner (targets/zephyr/src/protocol.h)
 MSG_SYNC = 0xCA
-MSG_READY = 0x01    # uint8 protocol version
+MSG_READY = 0x01    # info_t
 MSG_DONE = 0x02     # int8 state flag of the parser
 MSG_ERROR = 0x03    # uint8 error code (ERRORS)
 MSG_CONTROL = 0x04  # uint8 control code
 MSG_DATA = 0x05     # part of the data of READ_MEM
 MSG_TEXT = 0x06     # part of the text output
 MSG_IO = 0x07       # uint16 channel, uint8 kind (IO_KINDS), name
+MSG_INFO = 0x08     # info_t, answer to CONTROL_INFO
 
 ERRORS = {1: 'timeout', 2: 'checksum', 3: 'frame too large', 4: 'unknown control code'}
+_ERR_CONTROL_CODE = 4
 IO_KINDS = ('gpio_in', 'gpio_out', 'pwm_out', 'encoder_in', 'adc_in')
 
 # Frames are sent again after these errors of the runner (timeout, checksum)
 _RETRY_ERRORS = (1, 2)
 _RETRIES = 3
+
+# Memory ranges with at most this gap in bytes are read with one READ_MEM
+# command (the gap costs less than a READ_MEM command of 12 bytes)
+_READ_GAP = 16
+
+
+def merge_ranges(ranges: Iterable[tuple[int, int]], gap: int = 0) -> list[tuple[int, int]]:
+    """Merges overlapping or close memory ranges (address, size)
+
+    Returns:
+        Sorted, disjoint ranges covering all given ranges
+    """
+    merged: list[tuple[int, int]] = []
+    for addr, size in sorted(set(ranges)):
+        if merged and addr <= merged[-1][0] + merged[-1][1] + gap:
+            start, lengths = merged[-1]
+            merged[-1] = (start, max(lengths, addr + size - start))
+        else:
+            merged.append((addr, size))
+    return merged
 
 
 class Connection(Protocol):
@@ -116,62 +151,239 @@ class MessageReader():
             return header[0], payload
 
 
-def find_port(device: Device) -> str:
-    """Serial port of a device by its USB id (requires pyserial)
+class RunnerInfo(NamedTuple):
+    """Description of a runner (MSG_INFO)
+
+    Attributes:
+        protocol: Protocol version (major, minor)
+        board: Board name (CONFIG_BOARD of Zephyr)
+        arch: Architecture of the stencils
+        tick: Tick of the real-time execution in seconds
+        frame_size: Maximum size of the command stream in a frame
+        port: Serial port of the runner, None if unknown
+    """
+    protocol: tuple[int, int]
+    board: str
+    arch: str
+    tick: float
+    frame_size: int
+    port: str | None = None
+
+    def device(self) -> Device:
+        """Device description of the runner"""
+        return Device(self.board, self.arch, self.tick, self.frame_size)
+
+
+def parse_info(payload: bytes, port: str | None = None) -> RunnerInfo:
+    """Decodes the description of a runner (payload of MSG_INFO and MSG_READY)"""
+    size = struct.calcsize(INFO_FORMAT)
+    if len(payload) < size:
+        raise RuntimeError(f"Invalid runner description of {len(payload)} bytes, expected at least {size}")
+    major, minor, tick_us, frame_size, arch, board = struct.unpack_from(INFO_FORMAT, payload)
+    return RunnerInfo((major, minor), board.rstrip(b'\0').decode('utf8', errors='replace'),
+                      arch.rstrip(b'\0').decode('utf8', errors='replace'), tick_us / 1e6, frame_size, port)
+
+
+def control(con: Connection, rx: MessageReader, code: int) -> None:
+    """Sends a control frame and waits for its acknowledgement, other
+    messages (e.g. of an aborted session) are skipped"""
+    con.write(control_frame(code))
+    con.flush()
+    while True:
+        msg_type, payload = rx.read()
+        if msg_type == MSG_CONTROL and payload == bytes((code,)):
+            return
+        if msg_type == MSG_ERROR and payload == bytes((_ERR_CONTROL_CODE,)):
+            raise RuntimeError(f"Control code {code} is not supported by the runner")
+
+
+def request_info(con: Connection, rx: MessageReader, port: str | None = None) -> RunnerInfo:
+    """Aborts a running command stream and requests the description of the
+    runner. Raises RuntimeError for runners with an unsupported protocol."""
+    from . import __version__
+
+    control(con, rx, CONTROL_ABORT)
+    con.write(control_frame(CONTROL_INFO))
+    con.flush()
+    where = f" on {port}" if port else ""
+    update = f"update the firmware of the runner{where} (release v{__version__})"
+    while True:
+        msg_type, payload = rx.read()
+        if msg_type == MSG_INFO:
+            info = parse_info(payload, port)
+            break
+        if msg_type == MSG_ERROR and payload == bytes((_ERR_CONTROL_CODE,)):
+            # Runners before protocol 2 have no CONTROL_INFO
+            raise RuntimeError(f"Runner{where} uses protocol 1, copapy {__version__} requires "
+                               f"protocol {PROTOCOL_MAJOR}: {update}")
+    major, minor = info.protocol
+    if major < PROTOCOL_MAJOR:
+        raise RuntimeError(f"Runner{where} uses protocol {major}.{minor}, copapy {__version__} requires "
+                           f"protocol {PROTOCOL_MAJOR}: {update}")
+    if major > PROTOCOL_MAJOR:
+        raise RuntimeError(f"Runner{where} uses protocol {major}.{minor}, copapy {__version__} supports "
+                           f"protocol {PROTOCOL_MAJOR}: update copapy")
+    return info
+
+
+def open_serial_port(port: str, timeout: float) -> Any:
+    """Opens the serial port of a runner
+
+    RTS is not asserted: on boards with the auto-reset circuit (USB-UART
+    bridge, RTS drives the reset pin) an asserted RTS resets the
+    chip. Some drivers apply it only with the first write, which resets
+    the runner in the middle of the first command.
 
     Arguments:
-        device: Device description with usb_id
+        port: Name of the serial port, e.g. 'COM16' or '/dev/ttyUSB0'
+        timeout: Read timeout in seconds
 
     Returns:
-        Name of the serial port, e.g. 'COM11' or '/dev/ttyACM0'
+        Opened serial.Serial object
     """
+    import serial  # pyserial
+
+    ser = serial.Serial()
+    ser.port = port
+    ser.baudrate = 115200
+    ser.timeout = timeout
+    ser.rts = False
+    ser.open()
+    return ser
+
+
+def runner_ports() -> list[str]:
+    """Serial ports with the USB ids of the runners (devices.USB_IDS),
+    requires pyserial"""
     from serial.tools import list_ports  # pyserial
 
-    if not device.usb_id:
-        raise ValueError(f"No USB id known for {device}, the port must be specified")
-    vid, pid = device.usb_id
-    ports = [p.device for p in list_ports.comports() if p.vid == vid and p.pid == pid]
-    if not ports:
-        raise RuntimeError(f"No serial port with USB id {vid:04X}:{pid:04X} of {device} found")
-    if len(ports) > 1:
-        raise RuntimeError(f"Several serial ports for {device} found ({', '.join(ports)}), the port must be specified")
-    return ports[0]
+    return sorted(p.device for p in list_ports.comports() if (p.vid, p.pid) in USB_IDS)
+
+
+def probe_port(port: str, timeout: float) -> tuple[Any, MessageReader, RunnerInfo]:
+    """Opens a serial port and requests the description of the runner
+
+    Returns:
+        Opened serial.Serial object, its message reader and the description
+    """
+    ser = open_serial_port(port, timeout)
+    try:
+        rx = MessageReader(ser)
+        return ser, rx, request_info(ser, rx, port)
+    except BaseException:
+        ser.close()
+        raise
+
+
+def scan_ports(timeout: float) -> list[tuple[RunnerInfo | None, str]]:
+    """Requests the description of the runners on all ports with the USB ids
+    of the runners (devices.USB_IDS), the ports are closed afterwards
+
+    Returns:
+        For each port the description or None and a message why the port
+        is not usable
+    """
+    ret: list[tuple[RunnerInfo | None, str]] = []
+    for port in runner_ports():
+        try:
+            ser, _, info = probe_port(port, timeout)
+            ser.close()
+            ret.append((info, f"{port}: {info.board} ({info.arch})"))
+        except (OSError, RuntimeError) as e:  # TimeoutError is an OSError
+            ret.append((None, f"{port}: {e}"))
+    return ret
+
+
+def check_device(info: RunnerInfo, device: Device | str | None) -> None:
+    """Raises RuntimeError if the runner is not the requested device"""
+    if device is None:
+        return
+    name, arch = (device, None) if isinstance(device, str) else (device.name, device.arch)
+    if info.board != name or (arch is not None and info.arch != arch):
+        where = f" on {info.port}" if info.port else ""
+        expected = name if arch is None else f"{name} ({arch})"
+        raise RuntimeError(f"Runner{where} is {info.board} ({info.arch}), expected {expected}")
 
 
 class SerialTarget(_TaskTarget):
     """Target on a device running the Zephyr runner, connected over a serial
     port. The periodic tasks run in real time on the device after run()."""
-    def __init__(self, port: str | None = None, device: Device = teensy41, optimization: str = 'O3',
+    _batch_reads = True  # read_value reads all values with one command stream
+
+    def __init__(self, port: str | None = None, device: Device | str | None = None, optimization: str = 'O3',
                  timeout: float = 10.0, connection: Connection | None = None) -> None:
-        """Connect to a device.
+        """Connect to a device. The description of the device (board,
+        architecture, tick, frame size) is requested from the runner.
 
         Arguments:
-            port: Serial port (e.g. 'COM11' or '/dev/ttyACM0'), by default the port is
-                searched by the USB id of the device. Requires pyserial.
-            device: Device description, e.g. copapy.devices.teensy41
+            port: Serial port (e.g. 'COM11' or '/dev/ttyACM0'), by default the
+                runner is searched on the ports with the USB ids of the runners
+                (devices.USB_IDS). Requires pyserial.
+            device: Device description (e.g. copapy.devices.teensy41) or board
+                name of the requested device: selects the runner if several are
+                connected, a runner of another board or architecture is refused
             optimization: Optimization level of the stencils
             timeout: Timeout for answers of the runner in seconds
             connection: Already opened byte stream to the runner instead of a port
         """
-        self.device = device
-        self.sdb = stencil_db_from_package(device.arch, optimization)
+        self._owns_connection = connection is None
+        if connection is not None:
+            rx = MessageReader(connection)
+            info = request_info(connection, rx)
+        elif port is not None:
+            connection, rx, info = probe_port(port, timeout)
+        else:
+            connection, rx, info = self._find_runner(device, timeout)
+        self._con: Connection = connection
+        self._rx = rx
+        self.output = self._rx.output  # Last lines of output of the runner
+        try:
+            check_device(info, device)
+        except RuntimeError:
+            self.close()
+            raise
+
+        self.runner_info = info
+        self.device = info.device()
+        self.sdb = stencil_db_from_package(self.device.arch, optimization)
         self._values = {}
-        self._init_tasks(device.tick)
+        self._init_tasks(self.device.tick)
         self.running = False
         self._data = bytearray()
         self._io_channels: list[IoChannel] = []
-        self._owns_connection = connection is None
-        if connection is None:
-            import serial  # pyserial
-            connection = serial.Serial(port or find_port(device), 115200, timeout=timeout)
-        self._con: Connection = connection
-        self._rx = MessageReader(connection)
-        self.output = self._rx.output  # Last lines of output of the runner
-
-        # The runner may be in the middle of a command stream of an aborted session
-        self._control(CONTROL_ABORT)
 
         self.io = self._list_io()
+
+    @staticmethod
+    def _find_runner(device: Device | str | None, timeout: float) -> tuple[Any, MessageReader, RunnerInfo]:
+        """Opens the port of the requested device (or of the only runner)
+        among the ports with the USB ids of the runners"""
+        found: list[tuple[Any, MessageReader, RunnerInfo]] = []
+        notes: list[str] = []
+        for port in runner_ports():
+            try:
+                ser, rx, info = probe_port(port, timeout)
+            except (OSError, RuntimeError) as e:  # TimeoutError is an OSError
+                notes.append(f"{port}: {e}")
+                continue
+            try:
+                check_device(info, device)
+                found.append((ser, rx, info))
+            except RuntimeError:
+                ser.close()
+                notes.append(f"{port}: {info.board} ({info.arch})")
+
+        wanted = '' if device is None else f" for {device if isinstance(device, str) else device.name}"
+        ports = ''.join(f"\n  {n}" for n in notes)
+        if not found:
+            ids = ', '.join(f"{vid:04X}:{pid:04X}" for vid, pid in USB_IDS)
+            raise RuntimeError(f"No runner{wanted} found on the serial ports with USB id {ids}{ports}")
+        if len(found) > 1:
+            for ser, _, _ in found:
+                ser.close()
+            runners = ', '.join(f"{info.port} ({info.board})" for _, _, info in found)
+            raise RuntimeError(f"Several runners{wanted} found: {runners}, the port must be specified")
+        return found[0]
 
     def _list_io(self) -> IoChannels:
         """I/O channels of the device, empty if not supported by the runner"""
@@ -196,12 +408,7 @@ class SerialTarget(_TaskTarget):
         self.close()
 
     def _control(self, code: int) -> None:
-        """Sends a control frame and waits for its acknowledgement, other
-        messages (e.g. of an aborted session) are skipped"""
-        self._con.write(control_frame(code))
-        self._con.flush()
-        while self._rx.read() != (MSG_CONTROL, bytes((code,))):
-            pass
+        control(self._con, self._rx, code)
 
     def _receive(self) -> tuple[int, int]:
         """Reads the answer of the runner to a stream frame
@@ -241,14 +448,29 @@ class SerialTarget(_TaskTarget):
                 raise RuntimeError(f"Runner error: {reason}, output: {list(self.output)[-10:]}")
 
     def _read_mem(self, addr: int, lengths: int) -> bytes:
+        return self._read_mems([(addr, lengths)])[0]
+
+    def _read_mems(self, ranges: list[tuple[int, int]]) -> list[bytes]:
+        """Reads all ranges with one command stream, close ranges are
+        merged into one READ_MEM command"""
+        merged = merge_ranges(ranges, _READ_GAP)
         dw = binw.data_writer(self.sdb.byteorder)
-        dw.write_com(binw.Command.READ_MEM)
-        dw.write_int(addr)
-        dw.write_int(lengths)
+        for addr, lengths in merged:
+            dw.write_com(binw.Command.READ_MEM)
+            dw.write_int(addr)
+            dw.write_int(lengths)
         self._data = bytearray()
         self._send(dw)
-        assert len(self._data) == lengths
-        return bytes(self._data)
+        assert len(self._data) == sum(lengths for _, lengths in merged)
+
+        starts = [addr for addr, _ in merged]
+        offsets = list(itertools.accumulate((lengths for _, lengths in merged), initial=0))
+        ret: list[bytes] = []
+        for addr, lengths in ranges:
+            i = bisect.bisect_right(starts, addr) - 1
+            pos = offsets[i] + addr - starts[i]
+            ret.append(bytes(self._data[pos:pos + lengths]))
+        return ret
 
     def deploy(self, *tasks: Any) -> None:
         """Compiles the tasks for the device and loads them. Previously

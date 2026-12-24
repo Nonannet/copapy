@@ -49,11 +49,20 @@ struct channel {
     .kind = DT_PROP(node, output) ? GPIO_OUT : GPIO_IN, \
     .gpio = GPIO_DT_SPEC_GET(node, gpios),
 
+#ifdef CONFIG_HAS_MCUX
+/* FlexPWM: the controller node is a submodule of the PWM module */
+#define PWM_REGS(node) \
+    .base = DT_REG_ADDR(DT_PARENT(DT_PWMS_CTLR(node))), \
+    .index = DT_PROP(DT_PWMS_CTLR(node), index),
+#else
+/* RP2350: slice and output follow from the channel number */
+#define PWM_REGS(node)
+#endif
+
 #define PWM_CHANNEL(node) \
     .kind = PWM_OUT, \
     .pwm = PWM_DT_SPEC_GET(node), \
-    .base = DT_REG_ADDR(DT_PARENT(DT_PWMS_CTLR(node))), \
-    .index = DT_PROP(DT_PWMS_CTLR(node), index),
+    PWM_REGS(node)
 
 #define ENCODER_CHANNEL(node) \
     .kind = ENCODER_IN, \
@@ -117,6 +126,35 @@ static int32_t adc_read(const struct channel *ch) {
     }
     return -1;
 }
+
+/* Register access for Raspberry Pi RP2350 (PWM slices, 12 bit ADC) */
+#elif defined(CONFIG_SOC_FAMILY_RPI_PICO)
+/* Only the register definitions: hardware/gpio.h of the SDK defines GPIO_IN
+   and GPIO_OUT */
+#include <hardware/structs/adc.h>
+#include <hardware/structs/pwm.h>
+
+static void pwm_write_pulse(const struct channel *ch, uint32_t pulse) {
+    /* Channel n: slice n / 2, output A (low half of CC) or B (high half),
+       see pwm_rpi_pico.c. CC is double buffered, the value takes effect at
+       the end of the period. 16 bit writes are not possible (APB writes are
+       replicated to all byte lanes), the half is replaced atomically. */
+    uint32_t shift = (ch->pwm.channel % 2) ? PWM_CH0_CC_B_LSB : PWM_CH0_CC_A_LSB;
+
+    hw_write_masked(&pwm_hw->slice[ch->pwm.channel / 2].cc, pulse << shift, 0xFFFFu << shift);
+}
+
+/* No quadrature decoder on the RP2350 */
+static int32_t encoder_read(const struct channel *ch) { ARG_UNUSED(ch); return 0; }
+
+static int32_t adc_read(const struct channel *ch) {
+    /* The ADC is enabled by the driver, a conversion takes 96 ADC clocks (2 us) */
+    adc_hw->cs = (adc_hw->cs & ~ADC_CS_AINSEL_BITS) | (ch->index << ADC_CS_AINSEL_LSB) | ADC_CS_START_ONCE_BITS;
+    for (int i = 0; i < 10000; i++) {
+        if (adc_hw->cs & ADC_CS_READY_BITS) return (int32_t)(adc_hw->result & 0xFFF);
+    }
+    return -1;
+}
 #else
 static void pwm_write_pulse(const struct channel *ch, uint32_t pulse) { ARG_UNUSED(ch); ARG_UNUSED(pulse); }
 static int32_t encoder_read(const struct channel *ch) { ARG_UNUSED(ch); return 0; }
@@ -134,7 +172,12 @@ static bool init_channel(uint32_t i) {
         case GPIO_IN:
             return gpio_is_ready_dt(&ch->gpio) && gpio_pin_configure_dt(&ch->gpio, GPIO_INPUT) == 0;
         case GPIO_OUT:
-            return gpio_is_ready_dt(&ch->gpio) && gpio_pin_configure_dt(&ch->gpio, GPIO_OUTPUT_INACTIVE) == 0;
+            /* The level of an output is read back: some drivers disable the
+               input buffer of output-only pins (RP2350), others do not
+               support input and output together (NXP) but read back anyway */
+            return gpio_is_ready_dt(&ch->gpio) &&
+                   (gpio_pin_configure_dt(&ch->gpio, GPIO_OUTPUT_INACTIVE | GPIO_INPUT) == 0 ||
+                    gpio_pin_configure_dt(&ch->gpio, GPIO_OUTPUT_INACTIVE) == 0);
         case PWM_OUT:
             if (!pwm_is_ready_dt(&ch->pwm) || pwm_set_pulse_dt(&ch->pwm, 0) != 0 ||
                 pwm_get_cycles_per_sec(ch->pwm.dev, ch->pwm.channel, &cycles_per_sec) != 0) return false;

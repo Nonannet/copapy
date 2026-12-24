@@ -64,6 +64,9 @@ void deallocate_memory(uint8_t *memory, uint32_t memory_len) {
 #include <zephyr/kernel.h>
 #include <zephyr/init.h>
 #include <zephyr/cache.h>
+#ifdef CONFIG_SOC_SERIES_ESP32P4
+#include <hal/cache_ll.h>
+#endif
 
 /* Zephyr implementations: code, data and buffer memory are taken from a
  * dedicated heap. Without MMU there is no per-allocation protection, the
@@ -109,6 +112,16 @@ int mark_mem_executable(uint8_t *memory, uint32_t memory_len) {
        Cortex-M7), no-ops if the cache management is not enabled */
     sys_cache_data_flush_range(memory, memory_len);
     sys_cache_instr_invd_range(memory, memory_len);
+#ifdef CONFIG_SOC_SERIES_ESP32P4
+    /* The ESP32-P4 has no instruction cache driver in Zephyr: invalidate the
+       L1 instruction caches of both cores (the internal memory is accessed
+       through the L1 caches, the data cache is written back above) */
+    cache_ll_l1_invalidate_icache_addr(CACHE_LL_ID_ALL, (uint32_t)(uintptr_t)memory, memory_len);
+#endif
+#ifdef __riscv
+    /* Instruction fetch is only ordered after the stores by fence.i */
+    __asm__ volatile("fence.i" ::: "memory");
+#endif
     return 1;
 }
 

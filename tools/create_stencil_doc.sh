@@ -1,6 +1,6 @@
 #!/bin/bash
 
-source tools/build.sh
+bash tools/build.sh
 
 objdump --disassembler-color=on -d -j .text src/copapy/obj/stencils_x86_64_O3.o \
 | ansi2html -i > bin/stencils_x86_64_O3.html

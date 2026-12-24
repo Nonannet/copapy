@@ -16,6 +16,20 @@ config COPARUN_HEAP_SECTION
 	  section of a memory region that is not covered by an MPU region (name
 	  of a devicetree node with zephyr,memory-region) or disable the MPU.
 
+config COPARUN_ARCH
+	string "Architecture of the stencils"
+	default "armv7mthumb" if CPU_CORTEX_M4
+	default "armv7mthumb_fpv5" if CPU_CORTEX_M7
+	default "armv8mthumb" if CPU_CORTEX_M33
+	default "armv81mthumb" if CPU_CORTEX_M55 || CPU_CORTEX_M85
+	default "riscv32" if RISCV && !64BIT && RISCV_ISA_EXT_D
+	default "riscv32imafc" if RISCV && !64BIT && RISCV_ISA_EXT_F
+	default ""
+	help
+	  Reported to the host (MSG_INFO), which selects the stencils by it.
+	  Must be set in the board configuration if there is no default for
+	  the CPU.
+
 config COPARUN_MAX_FRAME_SIZE
 	int "Maximum size of the command stream part of a frame in bytes"
 	default 4096

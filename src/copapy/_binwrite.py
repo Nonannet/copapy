@@ -51,7 +51,7 @@ class PatchFlag(IntFlag):
 
 class data_writer():
     def __init__(self, byteorder: ByteOrder):
-        # Kind ('COM', 'INT', 'BYTE' or 'BYTES'), binary data and an info for
+        # Kind ('COM', 'INT' or 'BYTES'), binary data and an info for
         # print (command name, value or length) of each written item
         self._data: list[tuple[str, bytes, object]] = []
         self.byteorder: ByteOrder = byteorder
@@ -59,6 +59,7 @@ class data_writer():
         self._pack_patch = struct.Struct({'little': '<', 'big': '>'}[byteorder] + 'IIiIBBBx').pack
 
     def copy(self) -> 'data_writer':
+        """Copy of the written data, e.g. to append different commands"""
         cp = data_writer(self.byteorder)
         cp._data = self._data.copy()
         return cp
@@ -68,9 +69,6 @@ class data_writer():
 
     def write_com(self, value: Command) -> None:
         self._data.append(('COM', value.value.to_bytes(length=COMMAND_SIZE, byteorder=self.byteorder, signed=False), value.name))
-
-    def write_byte(self, value: int) -> None:
-        self._data.append(('BYTE', bytes([value]), value))
 
     def write_bytes(self, value: bytes) -> None:
         self._data.append(('BYTES', value, len(value)))

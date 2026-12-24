@@ -3,8 +3,8 @@
 By default the runner for mps2/an500 is run in qemu-system-arm (see
 test_runner_zephyr.py), build it with: tools/build_zephyr.sh mps2/an500
 
-To run the tests on a Teensy 4.1 set the environment variable
-COPARUN_SERIAL_PORT to the serial port of the runner (requires pyserial).
+To run the tests on a board set the environment variables COPARUN_SERIAL_PORT
+and COPARUN_DEVICE (see test_runner_zephyr.py).
 """
 import os
 import subprocess
@@ -18,13 +18,13 @@ import pytest
 import copapy as cp
 from runner_helpers import check_for_qemu
 from test_tasks import counts
-from test_runner_zephyr import QEMU, RUNNER, SERIAL_PORT, TIMEOUT, PipeConnection
+from test_runner_zephyr import DEVICE, QEMU, RUNNER, SERIAL_PORT, TIMEOUT, PipeConnection
 
 
 @pytest.fixture
 def target() -> Iterator[cp.SerialTarget]:
     if SERIAL_PORT:
-        with cp.SerialTarget(SERIAL_PORT, cp.devices.teensy41) as tg:
+        with cp.SerialTarget(SERIAL_PORT, DEVICE) as tg:
             yield tg
             tg.stop()
         return
@@ -206,38 +206,46 @@ def test_load_shedding(target: cp.SerialTarget) -> None:
     assert heavy_stats['overruns'] > 0
 
 
+def channel_names(target: cp.SerialTarget, kind: str) -> list[str]:
+    """Names of the I/O channels of a kind, in the order of the runner"""
+    return [c.name for c in target.io if c.kind == kind]
+
+
 @pytest.mark.runner
 def test_gpio(target: cp.SerialTarget) -> None:
-    if 'led' not in [c.name for c in target.io]:
+    # Channels by kind (Teensy 4.1: d24, d25, d10; Pico 2: gp20, gp21, gp16)
+    inputs = channel_names(target, 'gpio_in')
+    outputs = [n for n in channel_names(target, 'gpio_out') if n != 'led']
+    if 'led' not in channel_names(target, 'gpio_out') or len(inputs) < 2 or not outputs:
         pytest.skip("No GPIO channels on this device")
     io = target.io
     print(io)
 
     # Inputs with pull-up, open pins read high
-    in24, in25 = cp.value(False), cp.value(False)
-    target.bind(in24, io.gpio('d24'))
-    target.bind(in25, io.gpio('d25'))
+    in_a, in_b = cp.value(False), cp.value(False)
+    target.bind(in_a, io.gpio(inputs[0]))
+    target.bind(in_b, io.gpio(inputs[1]))
 
     # Outputs from a task, read back by the next job
     on = cp.value(0)
     led = on > 0
-    d10 = cp.iif(on > 1, 1, 0)
+    out = cp.iif(on > 1, 1, 0)
     readback = cp.value(False)
     target.bind(led, io.gpio('led'))
-    target.bind(d10, io.gpio('d10'))
+    target.bind(out, io.gpio(outputs[0]))
     target.bind(readback, io.gpio('led'))
 
-    pins = [in24 + 1, in25 + 1, readback + 1]
-    task = cp.Task([led, d10, pins], period=1e-3)
+    pins = [in_a + 1, in_b + 1, readback + 1]
+    task = cp.Task([led, out, pins], period=1e-3)
     target.deploy(task)
 
-    for level, expected_led, expected_d10 in ((0, 0, 0), (1, 1, 0), (2, 1, 1), (0, 0, 0)):
+    for level, expected_led, expected_out in ((0, 0, 0), (1, 1, 0), (2, 1, 1), (0, 0, 0)):
         target.write_value(on, level)
         target.exec(task)  # writes the outputs
         target.exec(task)  # reads back the output
-        assert target.read_value([led, d10]) == [expected_led, expected_d10]
+        assert target.read_value([led, out]) == [expected_led, expected_out]
         assert target.read_value(pins) == [2, 2, expected_led + 1]
-        assert target.read_value([in24, in25, readback]) == [1, 1, expected_led]
+        assert target.read_value([in_a, in_b, readback]) == [1, 1, expected_led]
 
     # Real time: the LED follows the input written by the host
     target.run()
@@ -248,30 +256,36 @@ def test_gpio(target: cp.SerialTarget) -> None:
     target.stop()
 
     with pytest.raises(ValueError):
-        target.write_value(in24, True)  # read from a channel
+        target.write_value(in_a, True)  # read from a channel
     with pytest.raises(ValueError):
-        target.bind(on > 2, io.gpio('d24'))  # input channel can not be written
+        target.bind(on > 2, io.gpio(inputs[0]))  # input channel can not be written
     with pytest.raises(ValueError):
-        target.bind(cp.value(False), io.gpio('d24'))  # already bound
+        target.bind(cp.value(False), io.gpio(inputs[0]))  # already bound
     with pytest.raises(KeyError):
         io.gpio('d99')
     with pytest.raises(ValueError):
-        cp.LocalTarget().bind(cp.value(False), io.gpio('d24'))  # no I/O
+        cp.LocalTarget().bind(cp.value(False), io.gpio(inputs[0]))  # no I/O
 
 
 @pytest.mark.runner
 def test_pwm_encoder_adc(target: cp.SerialTarget) -> None:
-    if 'enc0' not in [c.name for c in target.io]:
-        pytest.skip("No PWM, encoder and ADC channels on this device")
+    # Channels by kind (Teensy 4.1: pwm2, pwm3, enc0, a0, a1; Pico 2: pwm14,
+    # pwm15, a0, a1 and no encoder)
+    pwms = channel_names(target, 'pwm_out')
+    encoders = channel_names(target, 'encoder_in')
+    adcs = channel_names(target, 'adc_in')
+    if len(pwms) < 2 or len(adcs) < 2:
+        pytest.skip("No PWM and ADC channels on this device")
     io = target.io
 
     duty = cp.value(0.0)
     pwm = cp.clamp(duty, 0.0, 1.0)
     pos, a0, a1 = cp.value(0), cp.value(0), cp.value(0)
-    target.bind(pwm, io.pwm('pwm2'))
-    target.bind(pos, io.encoder('enc0'))
-    target.bind(a0, io.adc('a0'))
-    target.bind(a1, io.adc('a1'))
+    target.bind(pwm, io.pwm(pwms[0]))
+    if encoders:
+        target.bind(pos, io.encoder(encoders[0]))
+    target.bind(a0, io.adc(adcs[0]))
+    target.bind(a1, io.adc(adcs[1]))
     task = cp.Task([pwm, pos + 1, a0 + 1, a1 + 1], period=1e-3)
     target.deploy(task)
 
@@ -292,13 +306,13 @@ def test_pwm_encoder_adc(target: cp.SerialTarget) -> None:
     assert stats['overruns'] == 0 and stats['runs'] > 150
 
     with pytest.raises(TypeError):
-        target.bind(cp.value(0.0), io.encoder('enc0'))  # int channel
+        target.bind(cp.value(0.0), io.adc(adcs[0]))  # int channel
     with pytest.raises(TypeError):
-        target.bind(pos + 1, io.pwm('pwm3'))  # float channel
+        target.bind(pos + 1, io.pwm(pwms[1]))  # float channel
     with pytest.raises(ValueError):
-        target.bind(cp.value(0.0), io.pwm('pwm3'))  # PWM can not be read
+        target.bind(cp.value(0.0), io.pwm(pwms[1]))  # PWM can not be read
     with pytest.raises(KeyError):
-        io.adc('enc0')
+        io.adc(pwms[1])
 
 
 if __name__ == "__main__":

@@ -16,8 +16,12 @@ from ._compiler import compile_programs, get_head_nets, _modified_node_copy
 from ._target import _TargetBase, _LocalMemory, collect_roots
 from ._io import IoChannel, IoChannels
 
-# task_t, copy_t and io_t records in tasks.h
-_TASK_FORMAT = 'IIiIIIIIIIIIIIIIIIIIIIIII'
+# task_t, copy_t and io_t records in tasks.h (checked by tests/test_protocol_consistency.py)
+_TASK_FIELDS = ('entry period priority latch_offs latch_count publish_offs publish_count '
+                'countdown pending runs overruns busy release_time exec_last exec_max '
+                'exec_sum_lo exec_sum_hi response_max delay_max degraded degradations '
+                'io_in_offs io_in_count io_out_offs io_out_count').split()
+_TASK_FORMAT = ''.join('i' if name == 'priority' else 'I' for name in _TASK_FIELDS)
 _TASK_SIZE = struct.calcsize('<' + _TASK_FORMAT)
 _COPY_FORMAT = 'III'
 _COPY_SIZE = struct.calcsize('<' + _COPY_FORMAT)
@@ -390,11 +394,13 @@ class _TaskTarget(_TargetBase):
             io_in_offs, io_out_offs = io_offs[i]
             for j, io in enumerate(io_in[i] + io_out[i]):
                 struct.pack_into(en + _IO_FORMAT, reserved, io_in_offs + j * _IO_SIZE, *io)
-            struct.pack_into(en + _TASK_FORMAT, reserved, task_table + i * _TASK_SIZE,
-                             entry_points[i], periods[i], task.priority or 0,
-                             latch_offs, len(latch_copies[i]), publish_offs, len(publish),
-                             *[0] * 14,
-                             io_in_offs, len(io_in[i]), io_out_offs, len(io_out[i]))
+            record: dict[str, int] = dict.fromkeys(_TASK_FIELDS, 0)
+            record.update(entry=entry_points[i], period=periods[i], priority=task.priority or 0,
+                          latch_offs=latch_offs, latch_count=len(latch_copies[i]),
+                          publish_offs=publish_offs, publish_count=len(publish),
+                          io_in_offs=io_in_offs, io_in_count=len(io_in[i]),
+                          io_out_offs=io_out_offs, io_out_count=len(io_out[i]))
+            struct.pack_into(en + _TASK_FORMAT, reserved, task_table + i * _TASK_SIZE, *record.values())
 
         dw.write_com(binw.Command.COPY_DATA)
         dw.write_int(0)
@@ -462,17 +468,17 @@ class _TaskTarget(_TargetBase):
         addr = self._task_table + self._task_index(task) * _TASK_SIZE
         fields = struct.unpack({'little': '<', 'big': '>'}[self.sdb.byteorder] + _TASK_FORMAT,
                                self._read_mem(addr, _TASK_SIZE))
-        runs, overruns = fields[9:11]
-        exec_last, exec_max, sum_lo, sum_hi, response_max, delay_max = fields[13:19]
+        t = dict(zip(_TASK_FIELDS, fields))
+        runs = t['runs']
         return {'runs': runs,
-                'overruns': overruns,
-                'exec_time': exec_last * 1e-9,
-                'exec_time_max': exec_max * 1e-9,
-                'exec_time_mean': (sum_hi << 32 | sum_lo) * 1e-9 / runs if runs else 0.0,
-                'response_time_max': response_max * 1e-9,
-                'start_delay_max': delay_max * 1e-9,
-                'degraded': bool(fields[19]),
-                'degradations': fields[20]}
+                'overruns': t['overruns'],
+                'exec_time': t['exec_last'] * 1e-9,
+                'exec_time_max': t['exec_max'] * 1e-9,
+                'exec_time_mean': (t['exec_sum_hi'] << 32 | t['exec_sum_lo']) * 1e-9 / runs if runs else 0.0,
+                'response_time_max': t['response_max'] * 1e-9,
+                'start_delay_max': t['delay_max'] * 1e-9,
+                'degraded': bool(t['degraded']),
+                'degradations': t['degradations']}
 
     def _check_writable(self, net: Net) -> None:
         source = net.source.args[0].source if isinstance(net.source, ArrayElement) else net.source

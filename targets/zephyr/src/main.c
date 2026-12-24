@@ -28,10 +28,14 @@
  *   uint32   0: abort the current command stream, the next frame starts a
  *               new one
  *            1: reset the device
- *            2: enter the bootloader, Teensy only
+ *            2: enter the bootloader (Teensy 4.1: HalfKay, RP2350: UF2
+ *               bootloader on USB)
+ *            3: request the description of the runner, answered by MSG_INFO
  *            answered by MSG_CONTROL with the code before it is executed
+ *            (except 3)
  *
- * Bytes in front of a magic are ignored. After start up MSG_READY is sent.
+ * Bytes in front of a magic are ignored. After start up MSG_READY is sent
+ * with the description of the runner (info_t, as MSG_INFO).
  * Text written to stdout is sent in MSG_TEXT messages, the data of READ_MEM
  * in MSG_DATA messages.
  *
@@ -55,6 +59,10 @@
 #include "tasks.h"
 #include "protocol.h"
 
+#ifdef CONFIG_SOC_FAMILY_RPI_PICO
+#include <pico/bootrom.h>
+#endif
+
 #define RX_TIMEOUT K_MSEC(CONFIG_COPARUN_RX_TIMEOUT_MS)
 
 /* UART of the runner: chosen node "coparun,uart", by default the console */
@@ -73,6 +81,23 @@ static const uint8_t frame_magic[3] = {'C', 'P', 'Y'};
 #define CONTROL_ABORT      0
 #define CONTROL_RESET      1
 #define CONTROL_BOOTLOADER 2
+#define CONTROL_INFO       3
+
+/* Description of the runner (MSG_READY, MSG_INFO) */
+BUILD_ASSERT(!IS_ENABLED(CONFIG_BIG_ENDIAN), "info_t is sent in CPU byte order");
+BUILD_ASSERT(sizeof(info_t) == 68, "info_t must not contain padding");
+BUILD_ASSERT(sizeof(CONFIG_COPARUN_ARCH) > 1, "CONFIG_COPARUN_ARCH not set for this CPU");
+BUILD_ASSERT(sizeof(CONFIG_COPARUN_ARCH) - 1 <= sizeof(((info_t *)0)->arch), "CONFIG_COPARUN_ARCH too long");
+BUILD_ASSERT(sizeof(CONFIG_BOARD) - 1 <= sizeof(((info_t *)0)->board), "CONFIG_BOARD too long for info_t");
+
+static const info_t runner_info = {
+    .protocol_major = PROTOCOL_MAJOR,
+    .protocol_minor = PROTOCOL_MINOR,
+    .tick_us = 1000000 / CONFIG_SYS_CLOCK_TICKS_PER_SEC,
+    .frame_size = CONFIG_COPARUN_MAX_FRAME_SIZE,
+    .arch = CONFIG_COPARUN_ARCH,
+    .board = CONFIG_BOARD,
+};
 
 RING_BUF_DECLARE(rx_ring, CONFIG_COPARUN_RX_RING_SIZE);
 static K_SEM_DEFINE(rx_sem, 0, 1);
@@ -98,7 +123,7 @@ static runmem_t targ;
 static void uart_isr(const struct device *dev, void *user_data) {
     ARG_UNUSED(user_data);
 
-    while (uart_irq_update(dev) && uart_irq_is_pending(dev)) {
+    for (uart_irq_update(dev); uart_irq_is_pending(dev); uart_irq_update(dev)) {
         if (uart_irq_rx_ready(dev)) {
             uint8_t *data;
             uint32_t space = ring_buf_put_claim(&rx_ring, &data, CONFIG_COPARUN_RX_RING_SIZE);
@@ -297,7 +322,19 @@ static void process_control_frame(void) {
             /* Request of the bootloader chip of the Teensy (HalfKay) */
             __asm__ volatile("bkpt #251");
             break;
+#elif defined(CONFIG_SOC_FAMILY_RPI_PICO)
+        case CONTROL_BOOTLOADER:
+            send_byte(MSG_CONTROL, CONTROL_BOOTLOADER);
+            k_msleep(100);
+            /* Reboot into the UF2 bootloader of the boot ROM (USB mass
+               storage and PICOBOOT), does not return */
+            reset_usb_boot(0, 0);
+            break;
 #endif
+
+        case CONTROL_INFO:
+            send_message(MSG_INFO, &runner_info, sizeof(runner_info));
+            break;
 
         default:
             send_byte(MSG_ERROR, ERR_CONTROL_CODE);
@@ -315,7 +352,7 @@ int main(void) {
     uart_irq_rx_enable(uart_dev);
     __stdout_hook_install(stdout_write);
 
-    send_byte(MSG_READY, PROTOCOL_VERSION);
+    send_message(MSG_READY, &runner_info, sizeof(runner_info));
 
     for (;;) {
         if (wait_for_magic() == FRAME_TYPE_STREAM) {
