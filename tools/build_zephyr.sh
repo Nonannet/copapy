@@ -9,6 +9,8 @@
 #   tools/build_zephyr.sh mps2/an500                      (Cortex-M7 in qemu)
 #   tools/build_zephyr.sh teensy41                        (runner on USB serial)
 #   tools/build_zephyr.sh rpi_pico2/rp2350a/m33           (runner on USB serial)
+#   tools/build_zephyr.sh esp32p4x_function_ev_board/esp32p4/hpcore
+#                                                         (runner on UART0, Zephyr main)
 set -eu
 
 BOARD=${1:-mps2/an500}
