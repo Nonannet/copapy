@@ -54,6 +54,10 @@ def scan(timeout: float = 2.0) -> 'list[RunnerInfo]':
 # Teensy 4.1 (NXP i.MX RT1062, Cortex-M7), runner on its USB serial port
 teensy41 = Device('teensy41', 'armv7mthumb_fpv5')
 
+# Raspberry Pi Pico 2 (RP2350, Cortex-M33 with FPv5-SP), runner on its USB
+# serial port
+rpi_pico2 = Device('rpi_pico2', 'armv8mthumb')
+
 # ESP32-P4 (chip revision v3.x) HP core, RV32IMAFC with single precision FPU,
 # runner on UART0. The board connects UART0 over a generic USB-UART bridge
 # (e.g. CH343), the port must be specified.

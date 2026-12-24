@@ -28,7 +28,8 @@
  *   uint32   0: abort the current command stream, the next frame starts a
  *               new one
  *            1: reset the device
- *            2: enter the bootloader, Teensy only
+ *            2: enter the bootloader (Teensy 4.1: HalfKay, RP2350: UF2
+ *               bootloader on USB)
  *            3: request the description of the runner, answered by MSG_INFO
  *            answered by MSG_CONTROL with the code before it is executed
  *            (except 3)
@@ -57,6 +58,10 @@
 #include "runmem.h"
 #include "tasks.h"
 #include "protocol.h"
+
+#ifdef CONFIG_SOC_FAMILY_RPI_PICO
+#include <pico/bootrom.h>
+#endif
 
 #define RX_TIMEOUT K_MSEC(CONFIG_COPARUN_RX_TIMEOUT_MS)
 
@@ -316,6 +321,14 @@ static void process_control_frame(void) {
             k_msleep(100);
             /* Request of the bootloader chip of the Teensy (HalfKay) */
             __asm__ volatile("bkpt #251");
+            break;
+#elif defined(CONFIG_SOC_FAMILY_RPI_PICO)
+        case CONTROL_BOOTLOADER:
+            send_byte(MSG_CONTROL, CONTROL_BOOTLOADER);
+            k_msleep(100);
+            /* Reboot into the UF2 bootloader of the boot ROM (USB mass
+               storage and PICOBOOT), does not return */
+            reset_usb_boot(0, 0);
             break;
 #endif
 
