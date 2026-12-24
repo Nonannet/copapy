@@ -97,7 +97,7 @@ host does not send the next frame until that answer has arrived.
 |------|------------------------------------------------------------------|
 | 0    | Abort: drop the current command stream; the next frame starts a new one |
 | 1    | Reset the device                                                 |
-| 2    | Enter the bootloader (Teensy only)                               |
+| 2    | Enter the bootloader (Teensy 4.1: HalfKay, RP2350: UF2 bootloader) |
 | 3    | Request the runner description, answered by `INFO` (no `CONTROL`) |
 
 The runner sends `CONTROL` with the code before it carries out the action.

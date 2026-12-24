@@ -33,7 +33,7 @@ The Copapy framework also includes a runner as a Python module built from the sa
 
 The computation engine is fully functional - for all above mentioned target architectures - and available for testing and experimentation simply by installing the package.
 
-Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing: a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7).
+Hardware I/O and real-time execution are available with the runner for the Zephyr RTOS. It executes periodic tasks with deterministic timing: a task reads its inputs at its release and publishes its outputs at the end of its period. The host is connected over a serial port (e.g. USB) by `cp.SerialTarget` to deploy the tasks, start and stop them, and to read and write values while they are running. Device I/O channels - GPIO, PWM, quadrature encoder and ADC - are bound to the values of the tasks. If the tasks need more CPU time than available, the tasks with the lowest priority are degraded to keep the connection to the host responsive. Supported boards are currently the Teensy 4.1 (Cortex-M7) and the Raspberry Pi Pico 2 (RP2350, Cortex-M33).
 
 Values of periodic tasks are signals in concept: one value per run of the task. `cp.delay`, `cp.integrate`, `cp.rate` and `cp.feedback` operate on these signals without side effects. Their state is kept in the memory of the task, `cp.dt` is the period of the task. Orientations as quaternions are integrated from angular velocities by `cp.integrate_rotation(gyro)`, `cp.angular_rate(q)` is the angular velocity of an orientation:
 
@@ -366,6 +366,7 @@ The runner for the Zephyr RTOS (`targets/zephyr`) is built in a Zephyr workspace
 ```bash
 bash tools/build_zephyr.sh mps2/an500  # Cortex-M7 in qemu-system-arm
 bash tools/build_zephyr.sh teensy41    # Teensy 4.1, runner on the USB port
+bash tools/build_zephyr.sh rpi_pico2/rp2350a/m33  # Pico 2, runner on the USB port
 ```
 
 The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it in qemu (path of `qemu-system-arm` in the environment variable `QEMU_SYSTEM_ARM`) or on a board (serial port in `COPARUN_SERIAL_PORT`).
