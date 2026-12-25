@@ -12,7 +12,7 @@ from typing import Any, Iterable, NamedTuple, Protocol
 from . import _binwrite as binw
 from ._basic_types import stencil_db_from_package
 from ._tasks import Task, _TaskTarget
-from .devices import USB_IDS, Device
+from .devices import DEFAULT_BAUDRATE, USB_IDS, Device
 from ._io import IoChannel, IoChannels
 
 CONTROL_ABORT = 0
@@ -161,6 +161,7 @@ class RunnerInfo(NamedTuple):
         tick: Tick of the real-time execution in seconds
         frame_size: Maximum size of the command stream in a frame
         port: Serial port of the runner, None if unknown
+        baudrate: Baud rate the serial port was opened with, None if unknown
     """
     protocol: tuple[int, int]
     board: str
@@ -168,10 +169,12 @@ class RunnerInfo(NamedTuple):
     tick: float
     frame_size: int
     port: str | None = None
+    baudrate: int | None = None
 
     def device(self) -> Device:
         """Device description of the runner"""
-        return Device(self.board, self.arch, self.tick, self.frame_size)
+        baudrate = DEFAULT_BAUDRATE if self.baudrate is None else self.baudrate
+        return Device(self.board, self.arch, self.tick, self.frame_size, baudrate)
 
 
 def parse_info(payload: bytes, port: str | None = None) -> RunnerInfo:
@@ -226,7 +229,7 @@ def request_info(con: Connection, rx: MessageReader, port: str | None = None) ->
     return info
 
 
-def open_serial_port(port: str, timeout: float) -> Any:
+def open_serial_port(port: str, timeout: float, baudrate: int = DEFAULT_BAUDRATE) -> Any:
     """Opens the serial port of a runner
 
     RTS is not asserted: on boards with the auto-reset circuit (USB-UART
@@ -237,6 +240,8 @@ def open_serial_port(port: str, timeout: float) -> Any:
     Arguments:
         port: Name of the serial port, e.g. 'COM16' or '/dev/ttyUSB0'
         timeout: Read timeout in seconds
+        baudrate: Baud rate of the UART of the runner, USB serial ports
+            (CDC ACM) ignore it
 
     Returns:
         Opened serial.Serial object
@@ -245,7 +250,7 @@ def open_serial_port(port: str, timeout: float) -> Any:
 
     ser = serial.Serial()
     ser.port = port
-    ser.baudrate = 115200
+    ser.baudrate = baudrate
     ser.timeout = timeout
     ser.rts = False
     ser.open()
@@ -260,16 +265,21 @@ def runner_ports() -> list[str]:
     return sorted(p.device for p in list_ports.comports() if (p.vid, p.pid) in USB_IDS)
 
 
-def probe_port(port: str, timeout: float) -> tuple[Any, MessageReader, RunnerInfo]:
+def probe_port(port: str, timeout: float,
+               baudrate: int = DEFAULT_BAUDRATE) -> tuple[Any, MessageReader, RunnerInfo]:
     """Opens a serial port and requests the description of the runner
 
     Returns:
         Opened serial.Serial object, its message reader and the description
     """
-    ser = open_serial_port(port, timeout)
+    ser = open_serial_port(port, timeout, baudrate)
     try:
         rx = MessageReader(ser)
-        return ser, rx, request_info(ser, rx, port)
+        return ser, rx, request_info(ser, rx, port)._replace(baudrate=baudrate)
+    except TimeoutError as e:
+        # A runner on a UART with another baud rate does not answer
+        ser.close()
+        raise TimeoutError(f"{e} (port opened with {baudrate} baud)") from None
     except BaseException:
         ser.close()
         raise
@@ -311,7 +321,7 @@ class SerialTarget(_TaskTarget):
     _batch_reads = True  # read_value reads all values with one command stream
 
     def __init__(self, port: str | None = None, device: Device | str | None = None, optimization: str = 'O3',
-                 timeout: float = 10.0, connection: Connection | None = None) -> None:
+                 timeout: float = 10.0, connection: Connection | None = None, baudrate: int | None = None) -> None:
         """Connect to a device. The description of the device (board,
         architecture, tick, frame size) is requested from the runner.
 
@@ -325,15 +335,20 @@ class SerialTarget(_TaskTarget):
             optimization: Optimization level of the stencils
             timeout: Timeout for answers of the runner in seconds
             connection: Already opened byte stream to the runner instead of a port
+            baudrate: Baud rate of the serial port, by default the one of the
+                device description (devices.DEFAULT_BAUDRATE for a board name).
+                USB serial ports (CDC ACM) ignore it.
         """
+        if baudrate is None:
+            baudrate = device.baudrate if isinstance(device, Device) else DEFAULT_BAUDRATE
         self._owns_connection = connection is None
         if connection is not None:
             rx = MessageReader(connection)
             info = request_info(connection, rx)
         elif port is not None:
-            connection, rx, info = probe_port(port, timeout)
+            connection, rx, info = probe_port(port, timeout, baudrate)
         else:
-            connection, rx, info = self._find_runner(device, timeout)
+            connection, rx, info = self._find_runner(device, timeout, baudrate)
         self._con: Connection = connection
         self._rx = rx
         self.output = self._rx.output  # Last lines of output of the runner
@@ -355,14 +370,15 @@ class SerialTarget(_TaskTarget):
         self.io = self._list_io()
 
     @staticmethod
-    def _find_runner(device: Device | str | None, timeout: float) -> tuple[Any, MessageReader, RunnerInfo]:
+    def _find_runner(device: Device | str | None, timeout: float,
+                     baudrate: int) -> tuple[Any, MessageReader, RunnerInfo]:
         """Opens the port of the requested device (or of the only runner)
         among the ports with the USB ids of the runners"""
         found: list[tuple[Any, MessageReader, RunnerInfo]] = []
         notes: list[str] = []
         for port in runner_ports():
             try:
-                ser, rx, info = probe_port(port, timeout)
+                ser, rx, info = probe_port(port, timeout, baudrate)
             except (OSError, RuntimeError) as e:  # TimeoutError is an OSError
                 notes.append(f"{port}: {e}")
                 continue

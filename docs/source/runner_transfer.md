@@ -14,6 +14,21 @@ There are two directions:
   of the runner: answers to frames, data read from the device memory, the list
   of I/O channels, the description of the runner and the runner's text output.
 
+## Serial link and baud rate
+
+A USB serial port (USB CDC ACM, e.g. Teensy 4.1 and Pico 2) ignores the baud
+rate. On a UART (e.g. the ESP32-P4 over the USB-UART bridge of the board) the
+board configuration sets a fixed baud rate: `current-speed` of the UART in
+the devicetree overlay of the board, 2 Mbaud on the ESP32-P4. The host opens
+the port with the baud rate of the device description (`Device.baudrate`,
+115200 if not given), the `baudrate` argument of `SerialTarget` overrides it.
+
+A UART has no flow control. The receive ring buffer of the runner
+(`CONFIG_COPARUN_RX_RING_SIZE`) should therefore hold a complete frame
+(`CONFIG_COPARUN_MAX_FRAME_SIZE` + 12 bytes). The host sends the next frame
+only after the answer, so no bytes are lost even if the main thread is
+delayed by the tasks.
+
 ## Byte order
 
 There are two byte orders:
@@ -194,6 +209,11 @@ A `read_value` of a 32-bit value (`READ_MEM` + `END_COM`) is answered with
 17 bytes: `DATA` (6 + 4) and `DONE` (6 + 1). For large reads the overhead is
 6 bytes per 252 data bytes (2.4 %). The host reads each message with three
 `read` calls: sync byte, header and the rest.
+
+On the ESP32-P4 at 2 Mbaud such a `read_value` takes about 1 ms (7 ms at
+115200 baud), large transfers reach about 190 kB/s. On a UART every round
+trip also costs the receive timeout of the UART driver (22 characters on
+the ESP32, 1.9 ms at 115200 baud) and the latency of the USB-UART bridge.
 
 ### Examples
 
