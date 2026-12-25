@@ -77,16 +77,16 @@
 	pinctrl-0 = <&pinmux_qdec1>;
 	pinctrl-names = "default";
 	counts-per-revolution = <4096>;
-	xbar = <&xbar1>;
+	/* mux-states cells = <output, input>:
+	 *   IomuxXbarInout14 -> Enc1PhaseAInput  output=66, input=14
+	 *   IomuxXbarInout15 -> Enc1PhaseBInput  output=67, input=15
+	 */
+	mux-states = <&xbar1 66 14>,
+		     <&xbar1 67 15>;
 };
 
 &xbar1 {
 	status = "okay";
-	xbar-maps =
-		/* kXBARA1_InputIomuxXbarInout14 -> kXBARA1_OutputEnc1PhaseAInput */
-		<(14 | 0x100) (66 | 0x100)>,
-		/* kXBARA1_InputIomuxXbarInout15 -> kXBARA1_OutputEnc1PhaseBInput */
-		<(15 | 0x100) (67 | 0x100)>;
 };
 
 /* ADC1, its driver requires a pin configuration */
