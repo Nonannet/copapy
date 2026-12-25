@@ -91,7 +91,7 @@ def run_zephyr_program(runner: str, path: str, qemu: Sequence[str] = ()) -> str 
     ret = 0
 
     if SERIAL_PORT:
-        with open_serial_port(SERIAL_PORT, 10) as ser:
+        with open_serial_port(SERIAL_PORT, 10, DEVICE.baudrate) as ser:
             # The board may be in the middle of a command stream of an aborted run
             ser.write(control_frame(CONTROL_ABORT))
             rx = MessageReader(ser, [])
