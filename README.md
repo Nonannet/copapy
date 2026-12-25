@@ -361,13 +361,13 @@ Run the tests:
 pytest
 ```
 
-The runner for the Zephyr RTOS (`targets/zephyr`) is built in a Zephyr workspace (tested with Zephyr 4.4 and the Zephyr SDK, `ZEPHYR_BASE` set):
+The runner for the Zephyr RTOS (`targets/zephyr`) is built in a Zephyr workspace (tested with Zephyr 4.5.1 and the Zephyr SDK 1.0.1, `ZEPHYR_BASE` set):
 
 ```bash
 bash tools/build_zephyr.sh mps2/an500  # Cortex-M7 in qemu-system-arm
 bash tools/build_zephyr.sh teensy41    # Teensy 4.1, runner on the USB port
-bash tools/build_zephyr.sh rpi_pico2/rp2350a/m33  # Pico 2, runner on the USB port
-bash tools/build_zephyr.sh esp32p4x_function_ev_board/esp32p4/hpcore  # ESP32-P4, runner on UART0
+bash tools/build_zephyr.sh rpi_pico2/rp2350a/m33_0  # Pico 2, runner on the USB port
+bash tools/build_zephyr.sh esp32p4x_function_ev_board/esp32p4/hpcore  # ESP32-P4, runner on UART0 (2 Mbaud)
 ```
 
 The tests `tests/test_runner_zephyr.py` and `tests/test_serial_target.py` run it in qemu (path of `qemu-system-arm` in the environment variable `QEMU_SYSTEM_ARM`) or on a board (serial port in `COPARUN_SERIAL_PORT`).
