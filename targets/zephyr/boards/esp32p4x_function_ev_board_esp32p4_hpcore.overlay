@@ -1,7 +1,12 @@
 /*
  * ESP32-P4 (chip revision v3.x): the runner communicates over the console
  * UART, which is moved from the built-in USB Serial/JTAG controller to
- * UART0 (USB-UART bridge of the board).
+ * UART0 (USB-UART bridge CH343 of the board).
+ *
+ * UART0 runs at 2 Mbaud (divider 20 of the 40 MHz XTAL clock of the UART,
+ * no rate error); the host opens the port with the baud rate of the device
+ * description (copapy.devices.esp32p4). The boot ROM still prints at
+ * 115200 baud.
  */
 
 / {
@@ -9,4 +14,8 @@
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
 	};
+};
+
+&uart0 {
+	current-speed = <2000000>;
 };

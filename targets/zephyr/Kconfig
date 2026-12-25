@@ -37,6 +37,13 @@ config COPARUN_MAX_FRAME_SIZE
 config COPARUN_RX_RING_SIZE
 	int "Size of the UART receive ring buffer in bytes"
 	default 2048
+	help
+	  If the buffer is full, receiving is paused. A USB serial port (CDC
+	  ACM) then holds back the data of the host, a UART without flow
+	  control loses it. For a UART it should hold a complete frame
+	  (CONFIG_COPARUN_MAX_FRAME_SIZE + 12 bytes): the host sends the next
+	  frame only after the answer, so no data is lost even if the main
+	  thread is delayed by the tasks.
 
 config COPARUN_TX_RING_SIZE
 	int "Size of the UART transmit ring buffer in bytes"
