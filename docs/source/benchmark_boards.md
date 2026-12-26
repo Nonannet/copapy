@@ -22,6 +22,7 @@ Median CPU time of one job:
 - The Teensy 4.1 is 3.4 to 4.2 times as fast as the Pico 2 at 4 times the CPU clock. Per clock cycle, both boards are within 20 % of each other; both execute the code from memory that is read at the CPU clock (ITCM on the Teensy 4.1, SRAM on the Pico 2).
 - The ESP32-P4 runs the scalar cases about as fast as the Pico 2 (1.0 to 1.1 times) and needs 2 to 2.7 times the clock cycles of the Arm boards for them. The code of these cases (126–133 KiB per job) is much larger than its 16 KiB instruction cache.
 - In the array cases with arithmetic (`array_arith`, `matvec`, `matmul`) the ESP32-P4 is 2.6 to 3.9 times as fast as the Pico 2, and for the matrix-vector product nearly as fast as the Teensy 4.1. In `array_math` it is 1.45 times as fast as the Pico 2.
+- `matvec` streams the whole matrix (127 KiB) from memory. The matrix doesn't fit into the L1 data cache of the Teensy 4.1 (32 KiB) or of the ESP32-P4 (64 KiB). Both boards end up at about 11 ns per element (350–370 MB/s), so the higher clock of the Teensy 4.1 doesn't help. In `matmul` the loop does more work per byte loaded: all three boards need about the same number of clock cycles, sp the Teensy 4.1 benefits here from its higher clock speed.
 
 ## Cases
 
@@ -47,23 +48,16 @@ The scalar cases compile every operation to its own stencil, the array cases use
 | Code memory | ITCM (128 KiB), code that does not fit goes to OCRAM2 | SRAM, not cached | HP L2MEM, 16 KiB L1 instruction cache |
 | Data memory | OCRAM2, 32 KiB L1 data cache | SRAM, not cached | HP L2MEM, 64 KiB L1 data cache |
 
-Measured on 2026-12-25 with copapy 0.0.1b0.post1.dev351, runner protocol 2.0 and Zephyr 4.5.1. The firmware of the Teensy 4.1 has the code heap in the ITCM (the default since commit `b5fc023`). The raw results, with the time of every job, are in `docs/source/media/benchmark_boards.json`.
-
-## Method
-
-- Each case is deployed as one task without period and run with `exec`. The runner measures the CPU time of the job on the board (`exec_time` of `stats`), without the serial link and without copying inputs and outputs.
-- After 3 warm-up jobs, 25 jobs are measured per case; the tables and the chart show the median.
-- The results of each board are compared with the results of `cp.LocalTarget` on the host (relative and absolute tolerance 1e-4).
-- Each case is larger than the L1 caches of the boards: the scalar cases in code, the array cases in data. So the measured jobs include the memory system of the board, as copapy programs of this size do in real-time tasks.
+Measured with copapy 0.0.1b0.post1.dev351. Each case is larger than the L1 caches of the boards: the scalar cases in code, the array cases in data.
 
 ## Run the benchmark
 
-The boards need the runner firmware (see [Getting started](getting_started.md)). The benchmark is run from the repository:
+The benchmark is run from the repository:
 
 ```bash
-python tests/benchmark_boards.py COM11 COM3 COM16:esp32p4  # measure, merge into benchmark_boards.json
-python tests/benchmark_boards.py plot                      # chart and table from the results
-python tests/benchmark_boards.py sizes                     # code and data size per board, no board needed
+python tests/benchmark_boards.py SERIAL_PORT  # measure, merge into benchmark_boards.json
+python tests/benchmark_boards.py plot         # chart and table from the results
+python tests/benchmark_boards.py sizes        # code and data size per board, no board needed
 ```
 
 The ports are the serial ports of the boards. A runner on a UART, like the ESP32-P4, needs the device name after the port (`PORT:DEVICE`, device as in `copapy.devices`).

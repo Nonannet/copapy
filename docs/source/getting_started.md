@@ -2,27 +2,19 @@
 
 ## Install copapy
 
+The connection to a board over serial/USB (`cp.SerialTarget`) requires pyserial:
+
 ```bash
 pip install copapy pyserial
 ```
 
-The connection to a board (`cp.SerialTarget`) requires pyserial.
+## Download and flash the firmware
 
-## Download the firmware
-
-The CI builds the firmware for every release: [GitHub](https://github.com/Nonannet/copapy/releases):
-
-| Board | Firmware file |
-|---|---|
-| Teensy 4.1 | `coparun-zephyr-teensy41.hex` |
-| Raspberry Pi Pico 2 | `coparun-zephyr-rpi_pico2_rp2350a_m33_0.uf2` |
-| ESP32-P4 | `coparun-zephyr-esp32p4x_function_ev_board_esp32p4_hpcore.bin` |
-
-Use the firmware of the release that matches the installed copapy version (`python -c "import copapy; print(copapy.__version__)"`). If the runner uses another protocol version, `cp.SerialTarget` refuses the connection and names the release to flash.
-
-## Flash the firmware
+The firmware runner protocol version needs to match the installed copapy package protocol version. If the runner uses a different protocol version, `cp.SerialTarget` refuses the connection and names the release to flash.
 
 ### Teensy 4.1
+
+Download the firmware file `coparun-zephyr-teensy41.hex` from the [GitHub release page](https://github.com/Nonannet/copapy/releases).
 
 The Teensy is flashed with the [Teensy Loader](https://www.pjrc.com/teensy/loader.html):
 
@@ -40,10 +32,14 @@ On Linux, both tools need the [udev rules for the Teensy](https://www.pjrc.com/t
 
 ### Raspberry Pi Pico 2
 
+Download the firmware file `coparun-zephyr-rpi_pico2_rp2350a_m33_0.uf2` from the [GitHub release page](https://github.com/Nonannet/copapy/releases).
+
 1. Hold the BOOTSEL button while connecting the Pico 2 over USB. It appears as a USB drive named `RP2350`.
 2. Copy `coparun-zephyr-rpi_pico2_rp2350a_m33_0.uf2` to the drive. The Pico 2 writes the firmware and restarts with the runner; the drive disappears.
 
 ### ESP32-P4
+
+Download the firmware file `coparun-zephyr-esp32p4x_function_ev_board_esp32p4_hpcore.bin` from the [GitHub release page](https://github.com/Nonannet/copapy/releases).
 
 The ESP32-P4 is flashed with esptool over the USB-UART port of the board, the port that also connects the runner to the host:
 
@@ -81,53 +77,6 @@ tg = cp.SerialTarget('COM16', cp.devices.esp32p4)  # ESP32-P4
 ```
 
 On Linux, access to serial ports requires membership in the group `dialout` on most distributions.
-
-## First program
-
-This program runs a low-pass filter on the board every millisecond, while the host changes its input and reads its output. It works on all three boards:
-
-```python
-import time
-import copapy as cp
-
-tg = cp.SerialTarget(device=cp.devices.teensy41)  # or one of the other boards, see above
-
-setpoint = cp.value(0.0)  # input, written by the host
-smoothed = cp.feedback(lambda y: y + 0.01 * (setpoint - y), init=0.0)  # low-pass filter
-
-task = cp.Task(smoothed, period=1e-3)  # released every millisecond
-tg.deploy(task)  # compile for the board and load the code
-tg.run()         # start the real-time execution on the board
-
-tg.write_value(setpoint, 1.0)
-for _ in range(5):
-    time.sleep(0.1)
-    print(f"smoothed: {tg.read_value(smoothed):.3f}")
-
-tg.stop()
-stats = tg.stats(task)
-print(f"Jobs run: {stats['runs']}, overruns: {stats['overruns']}, "
-      f"max. CPU time per job: {stats['exec_time_max'] * 1e6:.1f} µs")
-tg.close()
-```
-
-Output on a Teensy 4.1:
-
-```
-smoothed: 0.634
-smoothed: 0.867
-smoothed: 0.951
-smoothed: 0.982
-smoothed: 0.994
-Jobs run: 506, overruns: 0, max. CPU time per job: 2.6 µs
-```
-
-- `cp.value(0.0)` is an input of the program. The host writes it with `write_value`, also while the tasks are running.
-- `cp.feedback` passes the result of the previous run of the task to the function: here a first-order low-pass filter with a time constant of about 100 ms at a period of 1 ms. Its state is kept in the memory of the task on the board.
-- `cp.Task(..., period=1e-3)` releases the task every millisecond. `deploy` compiles the task for the architecture of the board and loads it, `run` starts the real-time execution. A task reads its inputs at its release and publishes its outputs at the end of its period.
-- `read_value` reads the current output from the board. After 100 ms the output has reached about 63 % of the step, as expected for the time constant: the filter runs on the board in real time, independent of the host.
-- `stats` returns the number of jobs and their timing on the board; `run` resets these statistics.
-- `close` closes the serial port. Tasks that are still running keep running on the board, so stop them first.
 
 ## Blink the LED
 
