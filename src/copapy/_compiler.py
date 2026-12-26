@@ -1,7 +1,7 @@
 from typing import Generator, Iterable, Any, Sequence
 from . import _binwrite as binw
 from ._stencils import stencil_database, patch_entry, TRICORE_BRANCH_RELOCATIONS
-from collections import defaultdict
+from collections import defaultdict, deque
 import heapq
 import struct
 from ._basic_types import Net, Node, Store, HeadNode, Constant, TimeStep, Op, transl_type, ArrayNet, ArrayConst, ArrayDelay, ArrayOp, ArrayElement, ArrayPack
@@ -203,29 +203,32 @@ def get_all_dag_edges_between(roots: Iterable[Node], leaves: Iterable[Node]) -> 
     Yields:
         Tuples of (source_node, target_node) representing edges in the DAG
     """
-    # Walk the full DAG starting from given roots to final leaves
-    parent_lookup: dict[Node, set[Node]] = {}
+    # Walk the full DAG starting from given roots to final leaves. The parents
+    # are kept in insertion ordered dicts (not sets, nodes hash by id) for a
+    # reproducible edge order
+    parent_lookup: dict[Node, dict[Node, None]] = {}
     node_list: list[Node] = list(roots)
     while(node_list):
         node = node_list.pop()
         for net in node.args:
             if net.source in parent_lookup:
-                parent_lookup[net.source].add(node)
+                parent_lookup[net.source][node] = None
             else:
-                parent_lookup[net.source] = {node}
+                parent_lookup[net.source] = {node: None}
                 node_list.append(net.source)
 
-    # Walk the DAG in reverse direction starting from given leaves to given roots
+    # Walk the DAG in reverse direction (breadth-first) starting from given leaves
+    # to given roots.
     emitted_edges: set[tuple[Node, Node]] = set()
-    node_list = list(leaves)
-    while(node_list):
-        child_node = node_list.pop()
+    queue: deque[Node] = deque(leaves)
+    while(queue):
+        child_node = queue.popleft()
         if child_node in parent_lookup:
-            for node in parent_lookup[child_node]:
+            for node in reversed(parent_lookup[child_node]):
                 edge = (child_node, node)
                 if edge not in emitted_edges:
                     yield edge
-                    node_list.append(node)
+                    queue.append(node)
                     emitted_edges.add(edge)
 
 
@@ -415,15 +418,15 @@ def add_store_ops(net_node_list: list[tuple[Net | None, Node]], const_nets: list
 
 
 def get_nets(*inputs: Iterable[Iterable[Any]]) -> list[Net]:
-    """Get all unique nets from the provided inputs
+    """Get all unique nets from the provided inputs in the order of first appearance
     """
-    nets: set[Net] = set()
+    nets: dict[Net, None] = {}
 
     for input in inputs:
         for el in input:
             for net in el:
                 if isinstance(net, Net):
-                    nets.add(net)
+                    nets[net] = None
                 else:
                     assert net is None or isinstance(net, Node), net
 
@@ -542,20 +545,20 @@ class _Program():
         self.extended_output_ops = list(add_store_ops(output_ops, const_net_list))
         self.external = external
 
-        # Get all nets/variables associated with heap memory
-        variable_list = set(get_nets([const_net_list], self.extended_output_ops))
+        # Get all nets/variables associated with heap memory.
+        variable_list = dict.fromkeys(get_nets([const_net_list], self.extended_output_ops))
 
         # Arguments and results of array ops are accessed in memory
-        variable_list |= {net for _, node in self.extended_output_ops if isinstance(node, ArrayOp)
-                          for net in (*node.args, node.result)}
+        variable_list |= dict.fromkeys(net for _, node in self.extended_output_ops if isinstance(node, ArrayOp)
+                                       for net in (*node.args, node.result))
 
         # Packed arrays (also if all elements are constants and no store is emitted)
-        variable_list |= {node.result for node in self.ordered_ops if isinstance(node, ArrayPack)}
+        variable_list |= dict.fromkeys(node.result for node in self.ordered_ops if isinstance(node, ArrayPack))
 
         # Array elements are aliases into the memory of their arrays
         self.element_nets = [net for net in variable_list if isinstance(net.source, ArrayElement)]
-        variable_list = {net for net in variable_list if not isinstance(net.source, ArrayElement)}
-        variable_list |= {net.source.args[0] for net in self.element_nets}
+        variable_list = {net: None for net in variable_list if not isinstance(net.source, ArrayElement)}
+        variable_list |= dict.fromkeys(net.source.args[0] for net in self.element_nets)
 
         # Results of in-place array ops are aliases to the memory of their first argument
         self.inplace_ops = [node for node in self.ordered_ops if isinstance(node, ArrayOp) and node.inplace]
@@ -564,8 +567,9 @@ class _Program():
             for net in node.args:
                 assert modified.get(net, node) is node, \
                     f"{modified[net].name} modifies {net}, which is also used by {node.name}"
-        variable_list -= {node.result for node in self.inplace_ops}
-        self.variable_list = variable_list
+        for node in self.inplace_ops:
+            variable_list.pop(node.result, None)
+        self.variable_list = list(variable_list)
 
         self.stencil_names = {node.name for _, node in self.extended_output_ops}
 

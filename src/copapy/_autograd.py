@@ -138,7 +138,7 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
 
     y_nets = {id(v): _resolve(v.net) for v in y_values if isinstance(v, value)}
     x_net = _resolve(x.net)
-    leaves = {leaf(net) for net in y_nets.values()} | ({y.net.source} if isinstance(y, array) else set())
+    leaves = dict.fromkeys([leaf(net) for net in y_nets.values()] + ([y.net.source] if isinstance(y, array) else []))
 
     edges = cpb.get_all_dag_edges_between([x.net.source], leaves)
     ordered_ops = cpb.stable_toposort(edges)
