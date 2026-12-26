@@ -71,7 +71,9 @@ void deallocate_memory(uint8_t *memory, uint32_t memory_len) {
 /* Zephyr implementations: code, data and buffer memory are taken from a
  * dedicated heap. Without MMU there is no per-allocation protection, the
  * heap must be located in a memory region that is not marked execute-never
- * by the MPU (see CONFIG_COPARUN_HEAP_SECTION in targets/zephyr/Kconfig). */
+ * by the MPU (see CONFIG_COPARUN_HEAP_SECTION in targets/zephyr/Kconfig).
+ * Optionally the code is taken from a separate heap in faster memory (see
+ * CONFIG_COPARUN_CODE_HEAP_SIZE), e.g. the ITCM of a Cortex-M7. */
 
 #define COPARUN_MEM_ALIGN 16
 
@@ -79,15 +81,41 @@ static uint8_t heap_memory[CONFIG_COPARUN_HEAP_SIZE] __aligned(8)
     __attribute__((section(CONFIG_COPARUN_HEAP_SECTION)));
 static struct k_heap coparun_heap;
 
+#if CONFIG_COPARUN_CODE_HEAP_SIZE > 0
+/* The code heap starts behind the first bytes of its memory: a section at
+   address 0 (ITCM) must not give a heap or an allocation at NULL */
+#define CODE_HEAP_SKIP COPARUN_MEM_ALIGN
+BUILD_ASSERT(CONFIG_COPARUN_CODE_HEAP_SIZE > 4 * CODE_HEAP_SKIP, "CONFIG_COPARUN_CODE_HEAP_SIZE too small");
+
+static uint8_t code_heap_memory[CONFIG_COPARUN_CODE_HEAP_SIZE] __aligned(8)
+    __attribute__((section(CONFIG_COPARUN_CODE_HEAP_SECTION)));
+static struct k_heap code_heap;
+
+static int in_code_heap(const uint8_t *memory) {
+    uintptr_t addr = (uintptr_t)memory, start = (uintptr_t)code_heap_memory;
+    return addr >= start && addr - start < sizeof(code_heap_memory);
+}
+#endif
+
 static int coparun_heap_init(void) {
     k_heap_init(&coparun_heap, heap_memory, sizeof(heap_memory));
+#if CONFIG_COPARUN_CODE_HEAP_SIZE > 0
+    k_heap_init(&code_heap, code_heap_memory + CODE_HEAP_SKIP, sizeof(code_heap_memory) - CODE_HEAP_SKIP);
+#endif
     return 0;
 }
 
 SYS_INIT(coparun_heap_init, APPLICATION, CONFIG_APPLICATION_INIT_PRIORITY);
 
 uint8_t *allocate_executable_memory(uint32_t num_bytes) {
-    uint8_t *mem = (uint8_t*)k_heap_aligned_alloc(&coparun_heap, COPARUN_MEM_ALIGN, num_bytes, K_NO_WAIT);
+    uint8_t *mem = NULL;
+#if CONFIG_COPARUN_CODE_HEAP_SIZE > 0
+    mem = (uint8_t*)k_heap_aligned_alloc(&code_heap, COPARUN_MEM_ALIGN, num_bytes, K_NO_WAIT);
+#endif
+    if (mem == NULL) {
+        /* Without code heap or if the code does not fit into it */
+        mem = (uint8_t*)k_heap_aligned_alloc(&coparun_heap, COPARUN_MEM_ALIGN, num_bytes, K_NO_WAIT);
+    }
     if (mem == NULL) {
         fprintf(stderr, "k_heap_aligned_alloc failed (executable)\n");
     }
@@ -127,7 +155,14 @@ int mark_mem_executable(uint8_t *memory, uint32_t memory_len) {
 
 void deallocate_memory(uint8_t *memory, uint32_t memory_len) {
     (void)memory_len;
-    if (memory) k_heap_free(&coparun_heap, memory);
+    if (!memory) return;
+#if CONFIG_COPARUN_CODE_HEAP_SIZE > 0
+    if (in_code_heap(memory)) {
+        k_heap_free(&code_heap, memory);
+        return;
+    }
+#endif
+    k_heap_free(&coparun_heap, memory);
 }
 
 #elif defined(COPARUN_BARE_METAL)

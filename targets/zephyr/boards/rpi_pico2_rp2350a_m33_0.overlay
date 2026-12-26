@@ -1,0 +1,150 @@
+/*
+ * The runner communicates over USB (CDC ACM), the Zephyr console stays on
+ * UART0 (GP0 and GP1).
+ */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	chosen {
+		coparun,uart = &coparun_cdc_acm_uart;
+	};
+
+	/* I/O channels for copapy (see dts/bindings/copapy,io-channels.yaml),
+	 * named by Pico GPIO numbers. GP0/GP1 are the console. There is no
+	 * quadrature decoder (encoder channel) on the RP2350. */
+	copapy_io {
+		compatible = "copapy,io-channels";
+
+		/* Outputs */
+		led {
+			gpios = <&gpio0 25 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp6 {
+			gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp7 {
+			gpios = <&gpio0 7 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp8 {
+			gpios = <&gpio0 8 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp9 {
+			gpios = <&gpio0 9 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp16 {
+			gpios = <&gpio0 16 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp17 {
+			gpios = <&gpio0 17 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp18 {
+			gpios = <&gpio0 18 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gp19 {
+			gpios = <&gpio0 19 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+
+		/* Inputs with pull-up */
+		gp2 {
+			gpios = <&gpio0 2 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp3 {
+			gpios = <&gpio0 3 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp4 {
+			gpios = <&gpio0 4 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp5 {
+			gpios = <&gpio0 5 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp20 {
+			gpios = <&gpio0 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp21 {
+			gpios = <&gpio0 21 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gp22 {
+			gpios = <&gpio0 22 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+
+		/* PWM at 20 kHz, channel n is slice n / 2, output A (even) or B (odd) */
+		pwm12 {
+			pwms = <&pwm 12 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP12 */
+		};
+		pwm13 {
+			pwms = <&pwm 13 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP13 */
+		};
+		pwm14 {
+			pwms = <&pwm 14 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP14 */
+		};
+		pwm15 {
+			pwms = <&pwm 15 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* GP15 */
+		};
+
+		/* Servo PWM at 50 Hz (pulse 1-2 ms: duty 0.05-0.1) */
+		servo10 {
+			pwms = <&pwm 10 PWM_MSEC(20) PWM_POLARITY_NORMAL>;  /* GP10 */
+		};
+		servo11 {
+			pwms = <&pwm 11 PWM_MSEC(20) PWM_POLARITY_NORMAL>;  /* GP11 */
+		};
+
+		/* ADC inputs (12 bit, 0-3.3 V) */
+		a0 {
+			io-channels = <&adc 0>;                  /* GP26 */
+		};
+		a1 {
+			io-channels = <&adc 1>;                  /* GP27 */
+		};
+		a2 {
+			io-channels = <&adc 2>;                  /* GP28 */
+		};
+	};
+};
+
+&zephyr_udc0 {
+	coparun_cdc_acm_uart: coparun_cdc_acm_uart {
+		compatible = "zephyr,cdc-acm-uart";
+	};
+};
+
+/* PWM slices 6 and 7 (GP12-GP15) at full clock (150 MHz, 7500 steps at
+ * 20 kHz), slice 5 (GP10, GP11) at 150 MHz / 64 (46875 steps at 50 Hz).
+ * Replaces the pin configuration of the board (LED on GP25 as PWM). */
+&pwm {
+	status = "okay";
+	pinctrl-0 = <&pwm_copapy>;
+	pinctrl-names = "default";
+	divider-int-5 = <64>;
+};
+
+/* I2C0 (GP4, GP5) and I2C1 (GP6, GP7) are not used by the runner, their
+ * pins are inputs and outputs */
+&i2c0 {
+	status = "disabled";
+};
+
+&i2c1 {
+	status = "disabled";
+};
+
+&pinctrl {
+	pwm_copapy: pwm_copapy {
+		group1 {
+			pinmux = <PWM_5A_P10>, <PWM_5B_P11>,
+				 <PWM_6A_P12>, <PWM_6B_P13>,
+				 <PWM_7A_P14>, <PWM_7B_P15>;
+		};
+	};
+};

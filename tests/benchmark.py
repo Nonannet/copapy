@@ -4,6 +4,7 @@ import json
 import os
 import subprocess
 import sys
+from typing import Any
 import numpy as np
 try:
     from numpy._core._multiarray_umath import __cpu_features__
@@ -211,7 +212,7 @@ def plot_results(path: str):
     print("Plot saved")
 
 
-def save_svg_with_theme_styles(pyplot_obj, path, extra_css=''):
+def save_svg_with_theme_styles(pyplot_obj: Any, path: str, extra_css: str = '') -> None:
     import io
     import re
     """

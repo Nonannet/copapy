@@ -18,7 +18,7 @@ def write_classes(f: TextIOWrapper, patterns: list[str], module_name: str, title
     module = importlib.import_module(module_name)
 
     classes = [
-        name for name, obj in inspect.getmembers(module, inspect.isclass)
+        (name, obj) for name, obj in inspect.getmembers(module, inspect.isclass)
         if (any(fnmatch.fnmatch(name, pat) for pat in patterns if name not in exclude) and
             obj.__doc__ and '(Automatic generated stub)' not in obj.__doc__)
     ]
@@ -26,9 +26,11 @@ def write_classes(f: TextIOWrapper, patterns: list[str], module_name: str, title
     if description:
         f.write(f'{description}\n\n')
 
-    write_dochtree(f, title, classes)
+    write_dochtree(f, title, [name for name, _ in classes])
 
-    for cls in classes:
+    for cls, obj in classes:
+        # Members inherited from builtin bases (e.g. int for State) are not documented
+        builtin_bases = ', '.join(c.__name__ for c in obj.__mro__ if c.__module__ == 'builtins')
         with open(f'{api_dir}/{cls}.md', 'w') as f2:
             f2.write(f'# {module_name}.{cls}\n')
             f2.write('```{eval-rst}\n')
@@ -36,7 +38,7 @@ def write_classes(f: TextIOWrapper, patterns: list[str], module_name: str, title
             f2.write('   :members:\n')
             f2.write('   :undoc-members:\n')
             f2.write('   :show-inheritance:\n')
-            f2.write('   :inherited-members:\n')
+            f2.write(f'   :inherited-members: {builtin_bases}\n')
             f2.write('```\n\n')
 
 
