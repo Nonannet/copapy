@@ -226,6 +226,9 @@ class value(Generic[TNum]):
 
     @scalar_op
     def __truediv__(self, other: NumLike) -> 'value[float]':
+        recip = const_reciprocal(other)
+        if recip is not None:
+            return add_op('mul', [self, recip], True)
         return add_op('div', [self, other])
 
     @scalar_op
@@ -623,6 +626,23 @@ def to_float(val: value[Any]) -> value[float]:
     if isinstance(source, Constant):
         return value_from_number(float(source.value))
     return add_op('float', [val])
+
+
+def const_reciprocal(d: Any) -> float | None:
+    """Reciprocal for replacing a true division by a divisor known at trace
+    time (a number or an anonymous constant) with a multiplication. The
+    result can differ from the division in the last bit. None for variable
+    divisors and for divisors whose reciprocal is not a normal float32
+    (0, inf, nan and magnitudes beyond 2**126) to keep the division."""
+    if isinstance(d, value):
+        if d.dtype == 'bool' or not isinstance(d.net.source, Constant):
+            return None
+        d = d.net.source.value
+    if isinstance(d, bool) or not isinstance(d, int | float):
+        return None
+    if not 2.0 ** -126 <= abs(d) <= 2.0 ** 126:
+        return None
+    return 1.0 / d
 
 
 def int_div_op(op: str, a: AnyNumLike, b: AnyNumLike) -> value[Any]:
