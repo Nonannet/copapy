@@ -9,6 +9,9 @@ from ._basic_types import Net, Node, Store, HeadNode, Constant, TimeStep, Op, tr
 # Pseudo operation: store register 0 to an array element of an ArrayPack
 PACK_STORE = "pack_store"
 
+# Nodes without code: their values are in memory
+NO_CODE_NODES = (HeadNode, ArrayConst, ArrayDelay, ArrayElement)
+
 
 def is_pack_constant(net: Net) -> bool:
     """Elements of an ArrayPack that are constants are written to the
@@ -283,9 +286,29 @@ def get_const_nets(nodes: list[Node]) -> list[Net]:
     return [net_lookup[node] for node in nodes if isinstance(node, HeadNode)]
 
 
+def swap_operands(node: Node, registers: Sequence[Net | None]) -> bool:
+    """True if the two operands of a commutative operation require fewer
+    loads in swapped registers. Only for operands of the same type: the
+    stencil of the swapped operation is the same.
+
+    Arguments:
+        node: Operation
+        registers: Nets in the two registers before the operation
+    """
+    if not (isinstance(node, Op) and node.commutative and len(node.args) == 2):
+        return False
+    a, b = node.args
+    if transl_type(a.dtype) != transl_type(b.dtype):
+        return False
+    loads = (a is not registers[0]) + (b is not registers[1])
+    swapped_loads = (b is not registers[0]) + (a is not registers[1])
+    return swapped_loads < loads
+
+
 def add_load_ops(node_list: list[Node]) -> Generator[tuple[Net | None, Node], None, None]:
     """Add load/read node before each op where arguments are not already positioned
-    correctly in the registers
+    correctly in the registers. The operands of a commutative op are swapped if
+    this saves loads (swap_operands).
 
     Arguments:
         node_list: List of nodes in the order of execution
@@ -316,16 +339,19 @@ def add_load_ops(node_list: list[Node]) -> Generator[tuple[Net | None, Node], No
                     yield net, Op(f"load_{transl_type(net.dtype)}_reg0_" + '_'.join(type_list), [])
                     registers[0] = net
                 yield element, Op(PACK_STORE, [])
-        elif not isinstance(node, HeadNode | ArrayConst | ArrayDelay | ArrayElement):
+        elif not isinstance(node, NO_CODE_NODES):
+            result_net = net_lookup.get(node)
+            if swap_operands(node, registers):
+                node = _modified_node_copy(node, node.args[::-1])
+
             for i, net in enumerate(node.args):
-                if id(net) != id(registers[i]):  # TODO: consider register swap and commutative ops
+                if id(net) != id(registers[i]):
                     type_list = ['int' if r is None else transl_type(r.dtype) for r in registers]
                     new_node = Op(f"load_{transl_type(net.dtype)}_reg{i}_" + '_'.join(type_list), [])
                     yield net, new_node
                     registers[i] = net
 
-            if node in net_lookup:
-                result_net = net_lookup[node]
+            if result_net is not None:
                 yield result_net, node
                 registers[0] = result_net
                 if len(node.args) < 2:  # Reset virtual register for single argument functions
