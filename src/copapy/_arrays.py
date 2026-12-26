@@ -1,6 +1,6 @@
 from typing import Any, Generic, Literal, Sequence, Iterable, Callable, TypeVar, TypeAlias, overload
 from ._basic_types import value, Net, ArrayNet, ArrayConst, ArrayOp, ArrayElement, ArrayPack, \
-     NumLike, transl_type, value_from_number, generic_sdb, to_float, add_op
+     NumLike, transl_type, value_from_number, generic_sdb, to_float, add_op, const_reciprocal
 from ._helper_types import TNum, BinOp
 from ._basic_types import uni, unifloat, uniint
 
@@ -382,6 +382,9 @@ class array(Generic[TNum]):
         if isinstance(other, array) and other.shape != self.shape:
             shape = broadcast_shapes(self.shape, other.shape)
             return self.broadcast_to(shape)._binary_op(op, other.broadcast_to(shape), reverse)
+
+        if op == 'div' and not reverse and (recip := const_reciprocal(other)) is not None:
+            op, other = 'mul', recip  # Multiplication by the reciprocal of a constant divisor
 
         n = value_from_number(self.size).net
         if isinstance(other, array):

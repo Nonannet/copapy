@@ -213,11 +213,18 @@ def channel_names(target: cp.SerialTarget, kind: str) -> list[str]:
 
 @pytest.mark.runner
 def test_gpio(target: cp.SerialTarget) -> None:
-    # Channels by kind (Teensy 4.1: d24, d25, d10; Pico 2: gp20, gp21, gp16)
+    # Channels by kind: two inputs, the LED (first output on boards without
+    # LED), which is read back, and another output (Teensy 4.1: d24, d25, led,
+    # d10; Pico 2: gp2, gp3, led, gp6; ESP32-P4-ETH: gpio46, gpio47, gpio6,
+    # gpio20)
     inputs = channel_names(target, 'gpio_in')
-    outputs = [n for n in channel_names(target, 'gpio_out') if n != 'led']
-    if 'led' not in channel_names(target, 'gpio_out') or len(inputs) < 2 or not outputs:
+    outputs = channel_names(target, 'gpio_out')
+    if 'led' in outputs:
+        outputs.remove('led')
+        outputs.insert(0, 'led')
+    if len(inputs) < 2 or len(outputs) < 2:
         pytest.skip("No GPIO channels on this device")
+    led_channel, out_channel = outputs[:2]
     io = target.io
     print(io)
 
@@ -231,9 +238,9 @@ def test_gpio(target: cp.SerialTarget) -> None:
     led = on > 0
     out = cp.iif(on > 1, 1, 0)
     readback = cp.value(False)
-    target.bind(led, io.gpio('led'))
-    target.bind(out, io.gpio(outputs[0]))
-    target.bind(readback, io.gpio('led'))
+    target.bind(led, io.gpio(led_channel))
+    target.bind(out, io.gpio(out_channel))
+    target.bind(readback, io.gpio(led_channel))
 
     pins = [in_a + 1, in_b + 1, readback + 1]
     task = cp.Task([led, out, pins], period=1e-3)
@@ -269,8 +276,8 @@ def test_gpio(target: cp.SerialTarget) -> None:
 
 @pytest.mark.runner
 def test_pwm_encoder_adc(target: cp.SerialTarget) -> None:
-    # Channels by kind (Teensy 4.1: pwm2, pwm3, enc0, a0, a1; Pico 2: pwm14,
-    # pwm15, a0, a1 and no encoder)
+    # Channels by kind (Teensy 4.1 and ESP32-P4-ETH: pwm2, pwm3, enc0, a0, a1;
+    # Pico 2: pwm12, pwm13, a0, a1 and no encoder)
     pwms = channel_names(target, 'pwm_out')
     encoders = channel_names(target, 'encoder_in')
     adcs = channel_names(target, 'adc_in')

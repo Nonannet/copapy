@@ -12,10 +12,12 @@
 	};
 
 	/* I/O channels for copapy (see dts/bindings/copapy,io-channels.yaml),
-	 * named by Teensy pin numbers. Pins 0/1 are the console, 22/23 CAN. */
+	 * named by Teensy pin numbers. Pins 0/1 are the console, 22/23 CAN,
+	 * 26/27/38/39 SPI1 (LPSPI3). */
 	copapy_io {
 		compatible = "copapy,io-channels";
 
+		/* Outputs */
 		led {
 			gpios = <&gpio2 3 GPIO_ACTIVE_HIGH>;    /* pin 13, GPIO_B0_03 */
 			output;
@@ -32,26 +34,87 @@
 			gpios = <&gpio2 1 GPIO_ACTIVE_HIGH>;    /* GPIO_B0_01 */
 			output;
 		};
+		d30 {
+			gpios = <&gpio3 23 GPIO_ACTIVE_HIGH>;   /* GPIO_EMC_37 */
+			output;
+		};
+		d31 {
+			gpios = <&gpio3 22 GPIO_ACTIVE_HIGH>;   /* GPIO_EMC_36 */
+			output;
+		};
+		d32 {
+			gpios = <&gpio2 12 GPIO_ACTIVE_HIGH>;   /* GPIO_B0_12 */
+			output;
+		};
+
+		/* Inputs with pull-up */
 		d24 {
 			gpios = <&gpio1 12 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_AD_B0_12 */
 		};
 		d25 {
 			gpios = <&gpio1 13 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_AD_B0_13 */
 		};
+		d28 {
+			gpios = <&gpio3 18 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_EMC_32 */
+		};
+		d29 {
+			gpios = <&gpio4 31 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_EMC_31 */
+		};
+		d40 {
+			gpios = <&gpio1 20 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_AD_B1_04 */
+		};
+		d41 {
+			gpios = <&gpio1 21 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;  /* GPIO_AD_B1_05 */
+		};
+
+		/* PWM at 20 kHz */
 		pwm2 {
-			pwms = <&flexpwm4_pwm2 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* 20 kHz */
+			pwms = <&flexpwm4_pwm2 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;
 		};
 		pwm3 {
 			pwms = <&flexpwm4_pwm2 1 PWM_USEC(50) PWM_POLARITY_NORMAL>;
 		};
+		pwm4 {
+			pwms = <&flexpwm2_pwm0 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		};
+		pwm5 {
+			pwms = <&flexpwm2_pwm1 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		};
+
+		/* Servo PWM at 50 Hz (pulse 1-2 ms: duty 0.05-0.1) */
+		servo6 {
+			pwms = <&flexpwm2_pwm2 0 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		};
+		servo9 {
+			pwms = <&flexpwm2_pwm2 1 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		};
+
+		/* Quadrature encoders */
 		enc0 {
 			encoder = <&qdec1>;                      /* phase A pin 8, B pin 7 */
 		};
+		enc1 {
+			encoder = <&qdec2>;                      /* phase A pin 36, B pin 37 */
+		};
+
+		/* ADC inputs (12 bit, 0-3.3 V) */
 		a0 {
 			io-channels = <&adc1 7>;                 /* pin 14 */
 		};
 		a1 {
 			io-channels = <&adc1 8>;                 /* pin 15 */
+		};
+		a2 {
+			io-channels = <&adc1 12>;                /* pin 16 */
+		};
+		a3 {
+			io-channels = <&adc1 11>;                /* pin 17 */
+		};
+		a4 {
+			io-channels = <&adc1 6>;                 /* pin 18 */
+		};
+		a5 {
+			io-channels = <&adc1 5>;                 /* pin 19 */
 		};
 	};
 };
@@ -71,22 +134,60 @@
 	nxp,prescaler = <1>;
 };
 
-/* Quadrature decoder ENC1, inputs through the crossbar */
+/* PWM pin 4: FlexPWM2 submodule 0 (A) at full clock */
+&flexpwm2_pwm0 {
+	status = "okay";
+	pinctrl-0 = <&pinmux_flexpwm2_pwm0>;
+	pinctrl-names = "default";
+	nxp,prescaler = <1>;
+};
+
+/* PWM pin 5: FlexPWM2 submodule 1 (A) at full clock */
+&flexpwm2_pwm1 {
+	status = "okay";
+	pinctrl-0 = <&pinmux_flexpwm2_pwm1>;
+	pinctrl-names = "default";
+	nxp,prescaler = <1>;
+};
+
+/* Servo pins 6 (A) and 9 (B): FlexPWM2 submodule 2 at 150 MHz / 64
+ * (46875 steps at 50 Hz) */
+&flexpwm2_pwm2 {
+	status = "okay";
+	pinctrl-0 = <&pinmux_flexpwm2_pwm2>;
+	pinctrl-names = "default";
+	nxp,prescaler = <64>;
+};
+
+/* Quadrature decoders ENC1 and ENC2, inputs through the crossbar */
 &qdec1 {
 	status = "okay";
 	pinctrl-0 = <&pinmux_qdec1>;
 	pinctrl-names = "default";
 	counts-per-revolution = <4096>;
-	xbar = <&xbar1>;
+	/* mux-states cells = <output, input>:
+	 *   IomuxXbarInout14 -> Enc1PhaseAInput  output=66, input=14
+	 *   IomuxXbarInout15 -> Enc1PhaseBInput  output=67, input=15
+	 */
+	mux-states = <&xbar1 66 14>,
+		     <&xbar1 67 15>;
+};
+
+&qdec2 {
+	status = "okay";
+	pinctrl-0 = <&pinmux_qdec2>;
+	pinctrl-names = "default";
+	counts-per-revolution = <4096>;
+	/* mux-states cells = <output, input>:
+	 *   IomuxXbarInout16 -> Enc2PhaseAInput  output=71, input=16
+	 *   IomuxXbarInout17 -> Enc2PhaseBInput  output=72, input=17
+	 */
+	mux-states = <&xbar1 71 16>,
+		     <&xbar1 72 17>;
 };
 
 &xbar1 {
 	status = "okay";
-	xbar-maps =
-		/* kXBARA1_InputIomuxXbarInout14 -> kXBARA1_OutputEnc1PhaseAInput */
-		<(14 | 0x100) (66 | 0x100)>,
-		/* kXBARA1_InputIomuxXbarInout15 -> kXBARA1_OutputEnc1PhaseBInput */
-		<(15 | 0x100) (67 | 0x100)>;
 };
 
 /* ADC1, its driver requires a pin configuration */
@@ -94,6 +195,11 @@
 	status = "okay";
 	pinctrl-0 = <&pinmux_adc1>;
 	pinctrl-names = "default";
+};
+
+/* LPI2C1 is not used by the runner, its pins 18 and 19 are ADC inputs */
+&lpi2c1 {
+	status = "disabled";
 };
 
 &pinctrl {
@@ -107,10 +213,42 @@
 		};
 	};
 
+	pinmux_flexpwm2_pwm0: pinmux_flexpwm2_pwm0 {
+		group0 {
+			pinmux = <&iomuxc_gpio_emc_06_flexpwm2_pwma0>;
+			drive-strength = "r0-6";
+			slew-rate = "fast";
+			nxp,speed = "100-mhz";
+		};
+	};
+
+	pinmux_flexpwm2_pwm1: pinmux_flexpwm2_pwm1 {
+		group0 {
+			pinmux = <&iomuxc_gpio_emc_08_flexpwm2_pwma1>;
+			drive-strength = "r0-6";
+			slew-rate = "fast";
+			nxp,speed = "100-mhz";
+		};
+	};
+
+	pinmux_flexpwm2_pwm2: pinmux_flexpwm2_pwm2 {
+		group0 {
+			pinmux = <&iomuxc_gpio_b0_10_flexpwm2_pwma2>,
+				 <&iomuxc_gpio_b0_11_flexpwm2_pwmb2>;
+			drive-strength = "r0-6";
+			slew-rate = "fast";
+			nxp,speed = "100-mhz";
+		};
+	};
+
 	pinmux_adc1: pinmux_adc1 {
 		group0 {
 			pinmux = <&iomuxc_gpio_ad_b1_02_adc1_in7>,
-				 <&iomuxc_gpio_ad_b1_03_adc1_in8>;
+				 <&iomuxc_gpio_ad_b1_03_adc1_in8>,
+				 <&iomuxc_gpio_ad_b1_07_adc1_in12>,
+				 <&iomuxc_gpio_ad_b1_06_adc1_in11>,
+				 <&iomuxc_gpio_ad_b1_01_adc1_in6>,
+				 <&iomuxc_gpio_ad_b1_00_adc1_in5>;
 			drive-strength = "r0-6";
 			slew-rate = "slow";
 			nxp,speed = "100-mhz";
@@ -122,6 +260,18 @@
 		group0 {
 			pinmux = <&iomuxc_gpio_b1_00_xbar1_xbar_inout14>,
 				 <&iomuxc_gpio_b1_01_xbar1_xbar_inout15>;
+			drive-strength = "r0-6";
+			slew-rate = "slow";
+			nxp,speed = "100-mhz";
+			input-enable;
+			bias-pull-up;
+		};
+	};
+
+	pinmux_qdec2: pinmux_qdec2 {
+		group0 {
+			pinmux = <&iomuxc_gpio_b1_02_xbar1_xbar_inout16>,
+				 <&iomuxc_gpio_b1_03_xbar1_xbar_inout17>;
 			drive-strength = "r0-6";
 			slew-rate = "slow";
 			nxp,speed = "100-mhz";

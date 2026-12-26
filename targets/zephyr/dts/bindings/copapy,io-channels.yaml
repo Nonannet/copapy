@@ -36,7 +36,10 @@ child-binding:
       description: PWM output with period and polarity, the duty cycle is written
     encoder:
       type: phandle
-      description: Quadrature decoder, the position count is read
+      description: |
+        Quadrature decoder, the position count is read. On the ESP32 a unit
+        of the pulse counter (child node of the PCNT node), whose high and
+        low limits must be 32767 and -32767.
     io-channels:
       type: phandle-array
       description: ADC and its input, the raw conversion result is read

@@ -199,16 +199,16 @@ class StateMachine:
     transitions.
 
     Attributes:
-        states: The states in declaration order, indexed by their number:
-            Pump.states[tg.read_value(pump.state)] is the state on the host
-        transitions: The transitions in declaration order (priority)
-        initial: The state at the first run: the one declared with
-            initial=True or the first one
         state: The state as int value
     """
     states: ClassVar[tuple[State, ...]] = ()
+    """The states in declaration order, indexed by their number:
+    Pump.states[tg.read_value(pump.state)] is the state on the host"""
     transitions: ClassVar[tuple[Transition, ...]] = ()
+    """The transitions in declaration order (priority)"""
     initial: ClassVar[State]
+    """The state at the first run: the one declared with initial=True or
+    the first one"""
 
     def __init_subclass__(cls, **kwargs: Any) -> None:
         super().__init_subclass__(**kwargs)

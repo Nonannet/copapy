@@ -305,10 +305,6 @@ class cxtensor(ComplexType):
     Indexing and iteration give cxtensors like for a tensor (0-d for a
     single element, use item() or get_scalar() for a cxvalue). The
     magnitude and the division square the parts like for a cxvalue.
-
-    Attributes:
-        real: Real part (float tensor)
-        imag: Imaginary part (float tensor)
     """
 
     def __init__(self, real: Any, imag: Any = None):
@@ -356,10 +352,12 @@ class cxtensor(ComplexType):
 
     @property
     def real(self) -> tensor[float]:
+        """Real part (float tensor)"""
         return self._re
 
     @property
     def imag(self) -> tensor[float]:
+        """Imaginary part (float tensor)"""
         return self._im if self._im is not None else _full(self.shape, 0.0)
 
     @property

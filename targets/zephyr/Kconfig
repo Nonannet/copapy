@@ -16,6 +16,24 @@ config COPARUN_HEAP_SECTION
 	  section of a memory region that is not covered by an MPU region (name
 	  of a devicetree node with zephyr,memory-region) or disable the MPU.
 
+config COPARUN_CODE_HEAP_SIZE
+	int "Size of a separate heap for the code of copapy programs in bytes"
+	default 0
+	help
+	  0: the code is taken from the heap of CONFIG_COPARUN_HEAP_SIZE.
+	  Otherwise the code is taken from this heap, e.g. in tightly coupled
+	  memory (ITCM) where instructions are fetched at the CPU clock without
+	  cache misses, and from the common heap if it does not fit.
+
+config COPARUN_CODE_HEAP_SECTION
+	string "Linker section of the code heap"
+	default ".noinit.coparun_code_heap"
+	depends on COPARUN_CODE_HEAP_SIZE != 0
+	help
+	  Must not be marked execute-never by the MPU, as
+	  CONFIG_COPARUN_HEAP_SECTION. The heap may start at address 0 (e.g.
+	  ITCM of a Cortex-M7), its first bytes are not used.
+
 config COPARUN_ARCH
 	string "Architecture of the stencils"
 	default "armv7mthumb" if CPU_CORTEX_M4
@@ -37,6 +55,13 @@ config COPARUN_MAX_FRAME_SIZE
 config COPARUN_RX_RING_SIZE
 	int "Size of the UART receive ring buffer in bytes"
 	default 2048
+	help
+	  If the buffer is full, receiving is paused. A USB serial port (CDC
+	  ACM) then holds back the data of the host, a UART without flow
+	  control loses it. For a UART it should hold a complete frame
+	  (CONFIG_COPARUN_MAX_FRAME_SIZE + 12 bytes): the host sends the next
+	  frame only after the answer, so no data is lost even if the main
+	  thread is delayed by the tasks.
 
 config COPARUN_TX_RING_SIZE
 	int "Size of the UART transmit ring buffer in bytes"

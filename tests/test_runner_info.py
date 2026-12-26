@@ -6,6 +6,7 @@ import pytest
 
 import copapy as cp
 from copapy import _serial
+from copapy.devices import DEFAULT_BAUDRATE
 from copapy._serial import (CONTROL_ABORT, CONTROL_INFO, INFO_FORMAT, MSG_CONTROL, MSG_DONE, MSG_ERROR, MSG_INFO,
                             PROTOCOL_MAJOR, PROTOCOL_MINOR, MessageReader, RunnerInfo, check_device, message,
                             parse_info, request_info)
@@ -100,6 +101,7 @@ def test_serial_target_device_from_runner() -> None:
     assert tg.tick == 1e-3
     assert tg.runner_info.protocol == (PROTOCOL_MAJOR, PROTOCOL_MINOR)
     assert tg.sdb.byteorder == 'little'
+    assert tg.runner_info.baudrate is None and tg.device.baudrate == DEFAULT_BAUDRATE
 
     with pytest.raises(RuntimeError, match='expected mps2'):
         cp.SerialTarget(device=cp.devices.mps2_an500, connection=FakeRunner(info_payload()))
@@ -120,7 +122,7 @@ def test_find_runner(monkeypatch: pytest.MonkeyPatch) -> None:
             closed.append(self.port)
 
     monkeypatch.setattr(_serial, 'runner_ports', lambda: sorted(runners))
-    monkeypatch.setattr(_serial, 'open_serial_port', lambda port, timeout: FakeSerial(port))
+    monkeypatch.setattr(_serial, 'open_serial_port', lambda port, timeout, baudrate: FakeSerial(port))
 
     tg = cp.SerialTarget(device='mps2')
     assert tg.device.name == 'mps2' and tg.runner_info.port == 'COM4'
@@ -132,3 +134,34 @@ def test_find_runner(monkeypatch: pytest.MonkeyPatch) -> None:
         cp.SerialTarget(device=cp.devices.esp32p4)
 
     assert [info.board for info in cp.devices.scan()] == ['teensy41', 'mps2']
+
+
+def test_baudrate(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The port is opened with the baud rate of the device description
+    opened: list[int] = []
+
+    def open_serial_port(port: str, timeout: float, baudrate: int) -> FakeRunner:
+        opened.append(baudrate)
+        return FakeRunner(info_payload('esp32p4x_function_ev_board', 'riscv32imafc'))
+
+    monkeypatch.setattr(_serial, 'open_serial_port', open_serial_port)
+
+    tg = cp.SerialTarget('COM16', cp.devices.esp32p4)
+    assert tg.runner_info.baudrate == tg.device.baudrate == cp.devices.esp32p4.baudrate == 2000000
+    cp.SerialTarget('COM16', cp.devices.esp32p4, baudrate=921600)
+    cp.SerialTarget('COM16', 'esp32p4x_function_ev_board')
+    assert opened == [2000000, 921600, DEFAULT_BAUDRATE]
+
+
+def test_baudrate_in_timeout_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    # A runner on a UART with another baud rate does not answer
+    class Silent(FakeRunner):
+        def write(self, data: bytes) -> None:
+            pass
+
+        def close(self) -> None:
+            pass
+
+    monkeypatch.setattr(_serial, 'open_serial_port', lambda port, timeout, baudrate: Silent())
+    with pytest.raises(TimeoutError, match='port opened with 115200 baud'):
+        cp.SerialTarget('COM16')

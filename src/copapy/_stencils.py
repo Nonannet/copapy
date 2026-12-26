@@ -138,8 +138,10 @@ def get_stencil_position(func: pelfy.elf_symbol) -> tuple[int, int]:
     # is not included in st_size
     function_size = func.section.fields['sh_size']
 
-    # Check if jump is the last instruction and can be striped
-    if last_instr + 5 >= function_size or get_thumb_padding(func, last_instr):
+    # Check if jump is the last instruction and can be striped. The jump is at
+    # most 5 bytes long (x86 jmp), on RISC-V it is an auipc + jalr pair of 8 bytes
+    jump_length = 8 if get_last_relocation(func).type in DOUBLE_CALL_RELOCATIONS else 5
+    if last_instr + jump_length >= function_size or get_thumb_padding(func, last_instr):
         end_index = last_instr
     else:
         end_index = function_size

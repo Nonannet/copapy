@@ -120,18 +120,25 @@ static uint32_t text_len;
 
 static runmem_t targ;
 
+static void tx_retry(struct k_timer *timer) {
+    ARG_UNUSED(timer);
+    uart_irq_tx_enable(uart_dev);
+}
+
+static K_TIMER_DEFINE(tx_retry_timer, tx_retry, NULL);
+
 static void uart_isr(const struct device *dev, void *user_data) {
     ARG_UNUSED(user_data);
 
     for (uart_irq_update(dev); uart_irq_is_pending(dev); uart_irq_update(dev)) {
         if (uart_irq_rx_ready(dev)) {
             uint8_t *data;
-            uint32_t space = ring_buf_put_claim(&rx_ring, &data, CONFIG_COPARUN_RX_RING_SIZE);
+            uint32_t space = ring_buf_put_ptr(&rx_ring, &data, 0);
 
             if (space) {
                 int len = uart_fifo_read(dev, data, (int)space);
 
-                ring_buf_put_finish(&rx_ring, len > 0 ? (uint32_t)len : 0);
+                if (len > 0) ring_buf_commit(&rx_ring, (uint32_t)len);
             } else {
                 /* Receiving is paused until the main thread has read data:
                    back pressure to the host if the driver supports it (USB) */
@@ -142,13 +149,22 @@ static void uart_isr(const struct device *dev, void *user_data) {
         }
         if (uart_irq_tx_ready(dev)) {
             uint8_t *data;
-            uint32_t len = ring_buf_get_claim(&tx_ring, &data, CONFIG_COPARUN_TX_RING_SIZE);
+            uint32_t len = ring_buf_get_ptr(&tx_ring, &data, 0);
 
             if (len) {
                 int sent = uart_fifo_fill(dev, data, (int)len);
 
-                ring_buf_get_finish(&tx_ring, sent > 0 ? (uint32_t)sent : 0);
-                tx_stalled = false;
+                if (sent > 0) {
+                    ring_buf_consume(&tx_ring, (uint32_t)sent);
+                    tx_stalled = false;
+                } else {
+                    /* Ready, but no data taken: the USB CDC ACM driver
+                       reports space before its next buffer is queued by its
+                       work item, which runs after this callback. Retry later
+                       instead of looping here. */
+                    uart_irq_tx_disable(dev);
+                    k_timer_start(&tx_retry_timer, K_MSEC(1), K_NO_WAIT);
+                }
             } else {
                 uart_irq_tx_disable(dev);
             }
