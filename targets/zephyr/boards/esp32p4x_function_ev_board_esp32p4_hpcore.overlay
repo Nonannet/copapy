@@ -7,15 +7,259 @@
  * no rate error); the host opens the port with the baud rate of the device
  * description (copapy.devices.esp32p4). The boot ROM still prints at
  * 115200 baud.
+ *
+ * The I/O channels are assigned for the Waveshare ESP32-P4-ETH (same
+ * module pins as the ESP32-P4-Function-EV-Board for UART0 and Ethernet).
+ * Its 2x20 header has GPIO2-8, 14-27, 32, 33, 46-48 and 54. Not used are
+ * GPIO7/8 (I2C of the audio codec, 2.2 kOhm pull-ups) and GPIO24/25 (USB
+ * Serial/JTAG). The board has no user LED. On the board: GPIO0/1 32 kHz
+ * crystal, 9-13 and 53 audio codec and amplifier, 28-31, 34, 35, 49-52
+ * Ethernet PHY (35 also BOOT), 37/38 UART0, 39-45 microSD card.
  */
+
+#include <zephyr/dt-bindings/gpio/gpio.h>
+#include <zephyr/dt-bindings/pwm/pwm.h>
 
 / {
 	chosen {
 		zephyr,console = &uart0;
 		zephyr,shell-uart = &uart0;
 	};
+
+	/* I/O channels for copapy (see dts/bindings/copapy,io-channels.yaml),
+	 * named by GPIO numbers */
+	copapy_io {
+		compatible = "copapy,io-channels";
+
+		gpio6 {
+			gpios = <&gpio0 6 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gpio20 {
+			gpios = <&gpio0 20 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gpio21 {
+			gpios = <&gpio0 21 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gpio22 {
+			gpios = <&gpio0 22 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		gpio23 {
+			gpios = <&gpio0 23 GPIO_ACTIVE_HIGH>;
+			output;
+		};
+		/* gpio1 starts at GPIO32 */
+		gpio46 {
+			gpios = <&gpio1 14 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gpio47 {
+			gpios = <&gpio1 15 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gpio48 {
+			gpios = <&gpio1 16 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		gpio54 {
+			gpios = <&gpio1 22 (GPIO_ACTIVE_HIGH | GPIO_PULL_UP)>;
+		};
+		/* LEDC channel n (see &ledc0) */
+		pwm2 {
+			pwms = <&ledc0 0 PWM_USEC(50) PWM_POLARITY_NORMAL>;  /* 20 kHz */
+		};
+		pwm3 {
+			pwms = <&ledc0 1 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		};
+		pwm4 {
+			pwms = <&ledc0 2 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		};
+		pwm5 {
+			pwms = <&ledc0 3 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+		};
+		servo26 {
+			pwms = <&ledc0 4 PWM_MSEC(20) PWM_POLARITY_NORMAL>;  /* 50 Hz */
+		};
+		servo27 {
+			pwms = <&ledc0 5 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		};
+		enc0 {
+			encoder = <&pcnt_unit0>;                 /* phase A GPIO14, B GPIO15 */
+		};
+		enc1 {
+			encoder = <&pcnt_unit1>;                 /* phase A GPIO32, B GPIO33 */
+		};
+		/* ADC1 channel n is GPIO16 + n */
+		a0 {
+			io-channels = <&adc0 0>;                 /* GPIO16 */
+		};
+		a1 {
+			io-channels = <&adc0 1>;                 /* GPIO17 */
+		};
+		a2 {
+			io-channels = <&adc0 2>;                 /* GPIO18 */
+		};
+		a3 {
+			io-channels = <&adc0 3>;                 /* GPIO19 */
+		};
+	};
 };
 
 &uart0 {
 	current-speed = <2000000>;
+};
+
+/* LEDC timer 0 at 20 kHz for channels 0-3 (GPIO2-5), timer 1 at 50 Hz for
+ * channels 4 and 5 (GPIO26, 27), the driver selects the resolution
+ * (10 and 19 bit at the 40 MHz clock) */
+&ledc0 {
+	pinctrl-0 = <&ledc0_copapy>;
+	pinctrl-names = "default";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	channel0@0 {
+		reg = <0>;
+		timer = <0>;
+	};
+	channel1@1 {
+		reg = <1>;
+		timer = <0>;
+	};
+	channel2@2 {
+		reg = <2>;
+		timer = <0>;
+	};
+	channel3@3 {
+		reg = <3>;
+		timer = <0>;
+	};
+	channel4@4 {
+		reg = <4>;
+		timer = <1>;
+	};
+	channel5@5 {
+		reg = <5>;
+		timer = <1>;
+	};
+};
+
+/* Quadrature decoding (4 counts per cycle) with one PCNT unit per encoder:
+ * channel A counts the edges of phase A with phase B as control, channel B
+ * the edges of B with A as control. Phase A leading B counts up. The limits
+ * are required by io.c, the filter ignores pulses below 1 us. */
+&pcnt {
+	pinctrl-0 = <&pcnt_copapy>;
+	pinctrl-names = "default";
+	status = "okay";
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	pcnt_unit0: unit0@0 {
+		reg = <0>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		filter = <80>;
+		high-limit = <32767>;
+		low-limit = <(-32767)>;
+
+		channelA@0 {
+			reg = <0>;
+			sig-pos-mode = <2>;
+			sig-neg-mode = <1>;
+			ctrl-h-mode = <0>;
+			ctrl-l-mode = <1>;
+		};
+		channelB@1 {
+			reg = <1>;
+			sig-pos-mode = <1>;
+			sig-neg-mode = <2>;
+			ctrl-h-mode = <0>;
+			ctrl-l-mode = <1>;
+		};
+	};
+
+	pcnt_unit1: unit1@1 {
+		reg = <1>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		filter = <80>;
+		high-limit = <32767>;
+		low-limit = <(-32767)>;
+
+		channelA@0 {
+			reg = <0>;
+			sig-pos-mode = <2>;
+			sig-neg-mode = <1>;
+			ctrl-h-mode = <0>;
+			ctrl-l-mode = <1>;
+		};
+		channelB@1 {
+			reg = <1>;
+			sig-pos-mode = <1>;
+			sig-neg-mode = <2>;
+			ctrl-h-mode = <0>;
+			ctrl-l-mode = <1>;
+		};
+	};
+};
+
+&adc0 {
+	status = "okay";
+};
+
+&pinctrl {
+	ledc0_copapy: ledc0_copapy {
+		group1 {
+			pinmux = <LEDC_CH0_GPIO2>,
+				 <LEDC_CH1_GPIO3>,
+				 <LEDC_CH2_GPIO4>,
+				 <LEDC_CH3_GPIO5>,
+				 <LEDC_CH4_GPIO26>,
+				 <LEDC_CH5_GPIO27>;
+			output-enable;
+		};
+	};
+
+	pcnt_copapy: pcnt_copapy {
+		group1 {
+			pinmux = <PCNT0_CH0SIG_GPIO14>,
+				 <PCNT0_CH0CTRL_GPIO15>,
+				 <PCNT0_CH1SIG_GPIO15>,
+				 <PCNT0_CH1CTRL_GPIO14>,
+				 <PCNT1_CH0SIG_GPIO32>,
+				 <PCNT1_CH0CTRL_GPIO33>,
+				 <PCNT1_CH1SIG_GPIO33>,
+				 <PCNT1_CH1CTRL_GPIO32>;
+			bias-pull-up;
+		};
+	};
+};
+
+/* Peripherals of the Function-EV-Board on pins of the I/O channels (SPI on
+ * GPIO4, 5, 23, ESP32-C6 over SDIO on GPIO14-19 and 54, touch controller
+ * on GPIO21, 22, display on GPIO26, 27), not present on the ESP32-P4-ETH */
+&spi2 {
+	status = "disabled";
+};
+
+&sdhc1 {
+	status = "disabled";
+};
+
+&esp_hosted_mcu {
+	status = "disabled";
+};
+
+&i2c0 {
+	status = "disabled";
+};
+
+&gt911 {
+	status = "disabled";
+};
+
+&mipi_dsi {
+	status = "disabled";
 };

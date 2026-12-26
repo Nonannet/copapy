@@ -50,7 +50,7 @@ python -m esptool --chip esp32p4 -p COM16 -b 921600 write-flash --flash-mode dio
 
 Replace `COM16` with the serial port of the board (e.g. `/dev/ttyACM0` on Linux). The image is written to address `0x2000`, not `0x0`. esptool puts the chip into download mode, writes the firmware and resets the chip, which then starts the runner. If esptool can't connect, hold BOOT, press and release RESET, release BOOT and run the command again. Press RESET after flashing if the runner doesn't start.
 
-The firmware requires chip revision v3.x (Zephyr board `esp32p4x_function_ev_board`). esptool prints the revision when it connects.
+The firmware requires chip revision v3.x (Zephyr board `esp32p4x_function_ev_board`). esptool prints the revision when it connects. Its I/O channels are assigned for the pins of the Waveshare ESP32-P4-ETH board.
 
 ## Connect to the board
 
@@ -80,7 +80,7 @@ On Linux, access to serial ports requires membership in the group `dialout` on m
 
 ## Blink the LED
 
-The Teensy 4.1 and the Pico 2 have an I/O channel `led` for the LED of the board. This program blinks it at 1 Hz, then at 5 Hz:
+The Teensy 4.1 and the Pico 2 have an I/O channel `led` for the LED of the board (the ESP32-P4-ETH has none, see the I/O channels below). This program blinks it at 1 Hz, then at 5 Hz:
 
 ```python
 import time
@@ -107,30 +107,47 @@ tg.close()
 
 ## I/O channels
 
-`print(tg.io)` lists the I/O channels of the connected board. Values of GPIO channels are `bool`, values of PWM outputs are a `float` duty cycle from 0 to 1, encoders give an `int` position count and ADC channels the `int` raw conversion result.
+`print(tg.io)` lists the I/O channels of the connected board. Values of GPIO channels are `bool`, values of PWM outputs are a `float` duty cycle from 0 to 1, encoders give an `int` position count (4 counts per cycle of the A/B signals) and ADC channels the `int` raw conversion result (12 bit, 0 to 4095). The servo channels are PWM outputs at 50 Hz: a duty cycle of 0.05 to 0.1 gives the usual servo pulse of 1 to 2 ms.
 
 Teensy 4.1:
 
 | Channel | Kind | Pin |
 |---|---|---|
 | `led` | GPIO output | 13 (LED) |
-| `d10`, `d11`, `d12` | GPIO output | 10, 11, 12 |
-| `d24`, `d25` | GPIO input, pull-up | 24, 25 |
-| `pwm2`, `pwm3` | PWM output, 20 kHz | 2, 3 |
+| `d10`, `d11`, `d12`, `d30`, `d31`, `d32` | GPIO output | 10, 11, 12, 30, 31, 32 |
+| `d24`, `d25`, `d28`, `d29`, `d40`, `d41` | GPIO input, pull-up | 24, 25, 28, 29, 40, 41 |
+| `pwm2`, `pwm3`, `pwm4`, `pwm5` | PWM output, 20 kHz | 2, 3, 4, 5 |
+| `servo6`, `servo9` | PWM output, 50 Hz | 6, 9 |
 | `enc0` | Quadrature encoder | A: 8, B: 7 |
-| `a0`, `a1` | ADC | 14, 15 |
+| `enc1` | Quadrature encoder | A: 36, B: 37 |
+| `a0` … `a5` | ADC | 14 … 19 |
 
 Raspberry Pi Pico 2:
 
 | Channel | Kind | Pin |
 |---|---|---|
 | `led` | GPIO output | GP25 (LED) |
-| `gp16`, `gp17` | GPIO output | GP16, GP17 |
-| `gp20`, `gp21` | GPIO input, pull-up | GP20, GP21 |
-| `pwm14`, `pwm15` | PWM output, 20 kHz | GP14, GP15 |
+| `gp6` … `gp9`, `gp16` … `gp19` | GPIO output | GP6 … GP9, GP16 … GP19 |
+| `gp2` … `gp5`, `gp20` … `gp22` | GPIO input, pull-up | GP2 … GP5, GP20 … GP22 |
+| `pwm12` … `pwm15` | PWM output, 20 kHz | GP12 … GP15 |
+| `servo10`, `servo11` | PWM output, 50 Hz | GP10, GP11 |
 | `a0`, `a1`, `a2` | ADC | GP26, GP27, GP28 |
 
-The ESP32-P4 firmware has no I/O channels yet. The log output of Zephyr is available on a UART at 115200 baud: pins 0 and 1 on the Teensy 4.1, GP0 and GP1 on the Pico 2.
+ESP32-P4 (pins of the Waveshare ESP32-P4-ETH header):
+
+| Channel | Kind | Pin |
+|---|---|---|
+| `gpio6`, `gpio20` … `gpio23` | GPIO output | GPIO6, GPIO20 … GPIO23 |
+| `gpio46`, `gpio47`, `gpio48`, `gpio54` | GPIO input, pull-up | GPIO46, GPIO47, GPIO48, GPIO54 |
+| `pwm2` … `pwm5` | PWM output, 20 kHz | GPIO2 … GPIO5 |
+| `servo26`, `servo27` | PWM output, 50 Hz | GPIO26, GPIO27 |
+| `enc0` | Quadrature encoder | A: GPIO14, B: GPIO15 |
+| `enc1` | Quadrature encoder | A: GPIO32, B: GPIO33 |
+| `a0` … `a3` | ADC | GPIO16 … GPIO19 |
+
+The ESP32-P4-ETH has no user LED: for the blink example, connect an LED with a series resistor to `gpio6` and bind it instead of `led`.
+
+The log output of Zephyr is available on a UART at 115200 baud: pins 0 and 1 on the Teensy 4.1, GP0 and GP1 on the Pico 2. On the ESP32-P4 it shares UART0 with the runner.
 
 ## Run without a board
 

@@ -120,6 +120,13 @@ static uint32_t text_len;
 
 static runmem_t targ;
 
+static void tx_retry(struct k_timer *timer) {
+    ARG_UNUSED(timer);
+    uart_irq_tx_enable(uart_dev);
+}
+
+static K_TIMER_DEFINE(tx_retry_timer, tx_retry, NULL);
+
 static void uart_isr(const struct device *dev, void *user_data) {
     ARG_UNUSED(user_data);
 
@@ -147,8 +154,17 @@ static void uart_isr(const struct device *dev, void *user_data) {
             if (len) {
                 int sent = uart_fifo_fill(dev, data, (int)len);
 
-                if (sent > 0) ring_buf_consume(&tx_ring, (uint32_t)sent);
-                tx_stalled = false;
+                if (sent > 0) {
+                    ring_buf_consume(&tx_ring, (uint32_t)sent);
+                    tx_stalled = false;
+                } else {
+                    /* Ready, but no data taken: the USB CDC ACM driver
+                       reports space before its next buffer is queued by its
+                       work item, which runs after this callback. Retry later
+                       instead of looping here. */
+                    uart_irq_tx_disable(dev);
+                    k_timer_start(&tx_retry_timer, K_MSEC(1), K_NO_WAIT);
+                }
             } else {
                 uart_irq_tx_disable(dev);
             }
