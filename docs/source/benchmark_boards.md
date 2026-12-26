@@ -1,4 +1,4 @@
-# Board benchmark
+# Benchmarks
 
 Compute speed of the boards supported by the Zephyr runner, measured with `tests/benchmark_boards.py`. Every case is one job of a copapy program, executed and timed on the board.
 
