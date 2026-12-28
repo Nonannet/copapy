@@ -9,6 +9,7 @@ void result_int_int(int arg1, int arg2);
 void result_int_float(int arg1, float arg2);
 void result_float_int(float arg1, int arg2);
 void result_float_ref(void);
+void result_int_ref(void);
 void result_void(void);
 
 // Scalar stencils
@@ -153,5 +154,29 @@ STENCIL void roll32_arr(void) {
 STENCIL void conv2d_floatarr_floatarr(void) {
     // 2D convolution
     aux_arr_conv2d(REF(ref_arg0), REF(ref_arg1), REF(ref_arg2), REF(ref_out), REF(ref_arg3));
+    result_float_ref();
+}
+
+STENCIL void fx64add_intarr_intarr(void) {
+    // Sum of fixed-point numbers (words), n = ref_arg2
+    aux_arr_fx64add(REF(ref_arg0), REF(ref_arg1), REF(ref_out), *(int *)REF(ref_arg2));
+    result_int_ref();
+}
+
+STENCIL void fx64add_intarr_floatarr(void) {
+    // Fixed-point numbers (words ref_arg0) plus floats, n = ref_arg2
+    aux_arr_fx64add_float(REF(ref_arg0), REF(ref_arg1), REF(ref_out), *(int *)REF(ref_arg2));
+    result_int_ref();
+}
+
+STENCIL void fx64sub_intarr_intarr(void) {
+    // Difference of fixed-point numbers (words), n = ref_arg2
+    aux_arr_fx64sub(REF(ref_arg0), REF(ref_arg1), REF(ref_out), *(int *)REF(ref_arg2));
+    result_int_ref();
+}
+
+STENCIL void fx64subf_intarr_intarr(void) {
+    // Difference of fixed-point numbers (words) as float, n = ref_arg2
+    aux_arr_fx64subf(REF(ref_arg0), REF(ref_arg1), REF(ref_out), *(int *)REF(ref_arg2));
     result_float_ref();
 }

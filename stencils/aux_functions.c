@@ -575,3 +575,107 @@ KERNEL float aux_arr_bsearch_float(const float *restrict xp, float x, int n) {
 KERNEL void aux_arr_bsearch_floatarr(const float *restrict xp, const float *restrict x, float *restrict o, int n, int m) {
     for (int j = 0; j < m; j++) o[j] = search_index(xp, x[j], n);
 }
+
+// Fixed-point numbers (copapy.fixed64): the int64 x represents the number x * 2^-32.
+// Arrays store it as two int32, low word first, so 4 byte alignment is sufficient.
+// 64 bit divisions, int64 <-> float casts and clz are avoided: they are library
+// calls (libgcc) on some 32 bit targets.
+
+static inline int64_t fx64_load(const int *w) {
+    return (int64_t)(((uint64_t)(uint32_t)w[1] << 32) | (uint32_t)w[0]);
+}
+
+static inline void fx64_store(int *w, int64_t x) {
+    w[0] = (int)(uint32_t)(uint64_t)x;
+    w[1] = (int)(uint32_t)((uint64_t)x >> 32);
+}
+
+// Number of significant bits of v (0 for 0) without a clz instruction
+static inline uint32_t fx64_bitlen32(uint32_t v) {
+    uint32_t n = 0;
+    if (v >> 16) { v >>= 16; n += 16; }
+    if (v >> 8) { v >>= 8; n += 8; }
+    if (v >> 4) { v >>= 4; n += 4; }
+    if (v >> 2) { v >>= 2; n += 2; }
+    if (v >> 1) { v >>= 1; n += 1; }
+    return n + v;
+}
+
+// float -> fixed64 (d * 2^32) rounded to nearest even by integer operations on
+// the bit pattern (independent of the FPU). |d| >= 2^31 and inf saturate at
+// +-(2^63 - 1), nan gives 0.
+static inline int64_t fx64_from_float(float d) {
+    union { float f; uint32_t u; } c = {d};
+    uint32_t b = c.u, e = (b >> 23) & 0xFF;
+    uint32_t m = (b & 0x7FFFFF) | (e ? 0x800000u : 0);
+    int sh = (int)(e ? e : 1) - 118;  // d * 2^32 = m * 2^sh
+    uint64_t r;
+    if (e == 0xFF) r = (b & 0x7FFFFF) ? 0 : (uint64_t)INT64_MAX;
+    else if (sh > 39) r = (uint64_t)INT64_MAX;  // m < 2^24
+    else if (sh >= 0) r = (uint64_t)m << sh;
+    else if (sh < -25) r = 0;  // Below half a unit
+    else {
+        uint32_t s = (uint32_t)-sh, q = m >> s, rem = m & ((1u << s) - 1), half = 1u << (s - 1);
+        r = q + (rem > half || (rem == half && (q & 1)));
+    }
+    return (b >> 31) ? (int64_t)(0 - r) : (int64_t)r;
+}
+
+// Magnitude a (up to 2^64 - 1) of a fixed-point number to float (a * 2^-32),
+// negative for neg, rounded to nearest even: normalization to 31 bits with a
+// sticky bit, one int32 -> float conversion and an exact scaling by a power
+// of 2. A single rounding on all IEEE targets (also with x87).
+static inline float fx64_to_float(uint64_t a, int neg) {
+    uint64_t t = a >> 31;
+    uint32_t s = (t >> 32) ? 33 : fx64_bitlen32((uint32_t)t);  // Smallest s with a >> s < 2^31
+    uint32_t y = (uint32_t)(a >> s) | ((a & ((1ull << s) - 1)) != 0);
+    union { uint32_t u; float f; } scale = {(127 + s - 32) << 23};
+    float f = (float)(int)y * scale.f;
+    return neg ? -f : f;
+}
+
+// x + y, saturating at the int64 range
+static inline int64_t fx64_add(int64_t x, int64_t y) {
+    uint64_t a = (uint64_t)x, b = (uint64_t)y, s = a + b;
+    if ((int64_t)(~(a ^ b) & (a ^ s)) < 0)  // Operands of the same sign, result of the other
+        s = x < 0 ? (uint64_t)INT64_MIN : (uint64_t)INT64_MAX;
+    return (int64_t)s;
+}
+
+// x - y, saturating at the int64 range
+static inline int64_t fx64_sub(int64_t x, int64_t y) {
+    uint64_t a = (uint64_t)x, b = (uint64_t)y, d = a - b;
+    if ((int64_t)((a ^ b) & (a ^ d)) < 0)  // Operands of different signs, result with the sign of y
+        d = x < 0 ? (uint64_t)INT64_MIN : (uint64_t)INT64_MAX;
+    return (int64_t)d;
+}
+
+// x - y as float: the exact difference (up to 2^64 - 1 in magnitude, no
+// overflow) rounded once. Its sign is exact: comparisons of fixed-point
+// numbers are comparisons of the difference with 0.
+static inline float fx64_subf(int64_t x, int64_t y) {
+    uint64_t a = (uint64_t)x, b = (uint64_t)y, d = a - b;
+    int overflow = (int64_t)((a ^ b) & (a ^ d)) < 0;  // The sign of the difference is the sign of x
+    int neg = overflow ? x < 0 : (int64_t)d < 0;
+    return fx64_to_float(neg ? 0 - d : d, neg);
+}
+
+// Sum of the fixed-point words a and b, n elements
+KERNEL void aux_arr_fx64add(const int *restrict a, const int *restrict b, int *restrict o, int n) {
+    for (int i = 0; i < n; i++) fx64_store(o + 2 * i, fx64_add(fx64_load(a + 2 * i), fx64_load(b + 2 * i)));
+}
+
+// Fixed-point words w plus the floats d, n elements
+KERNEL void aux_arr_fx64add_float(const int *restrict w, const float *restrict d, int *restrict o, int n) {
+    for (int i = 0; i < n; i++) fx64_store(o + 2 * i, fx64_add(fx64_load(w + 2 * i), fx64_from_float(d[i])));
+}
+
+// Difference of the fixed-point words a and b, n elements
+KERNEL void aux_arr_fx64sub(const int *restrict a, const int *restrict b, int *restrict o, int n) {
+    for (int i = 0; i < n; i++) fx64_store(o + 2 * i, fx64_sub(fx64_load(a + 2 * i), fx64_load(b + 2 * i)));
+}
+
+// Difference of the fixed-point words a and b as float, n elements
+KERNEL void aux_arr_fx64subf(const int *restrict a, const int *restrict b, float *restrict o, int n) {
+    for (int i = 0; i < n; i++) o[i] = fx64_subf(fx64_load(a + 2 * i), fx64_load(b + 2 * i));
+}

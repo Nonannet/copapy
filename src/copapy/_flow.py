@@ -2,6 +2,7 @@ from typing import Any, TypeVar, overload
 from ._basic_types import value, uniint, unifloat, to_float, select_by_mask, uni
 from ._helper_types import TNum
 from ._arrays import array, ArrayType
+import copapy as cp
 
 TContainer = TypeVar("TContainer", bound='array[Any] | ArrayType[Any]')
 
@@ -18,6 +19,10 @@ def iif(expression: float | int, true_result: uni[TNum], false_result: value[TNu
 def iif(expression: float | int, true_result: value[TNum], false_result: uni[TNum]) -> value[TNum]: ...
 @overload
 def iif(expression: float | int | value[Any], true_result: uni[TNum], false_result: uni[TNum]) -> uni[TNum]: ...
+@overload
+def iif(expression: float | int | value[Any], true_result: 'cp.fixed64', false_result: Any) -> 'cp.fixed64': ...
+@overload
+def iif(expression: float | int | value[Any], true_result: Any, false_result: 'cp.fixed64') -> 'cp.fixed64': ...
 @overload
 def iif(expression: float | int | value[Any], true_result: TContainer, false_result: Any) -> TContainer: ...
 @overload
@@ -50,6 +55,8 @@ def iif(expression: Any, true_result: Any, false_result: Any) -> Any:
         if not isinstance(expression, value):
             return true_result if expression != 0 else false_result
         flag: value[int] = value((expression if expression.dtype == 'bool' else expression != 0).net, 'int')
+        if isinstance(true_result, cp.fixed64) or isinstance(false_result, cp.fixed64):
+            return cp.fixed64._select(flag, true_result, false_result)
         return true_result * flag + false_result * (1 - flag)
 
     def is_float(v: Any) -> bool:

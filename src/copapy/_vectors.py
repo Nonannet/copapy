@@ -316,7 +316,7 @@ class vector(ArrayType[TNum]):
         return ret
 
     def _elementwise_operand(self, other: Any) -> Any:
-        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor):
+        if isinstance(other, cp.tensor | cp.cxvalue | cp.cxtensor | cp.fixed64):
             return NotImplemented  # These implement the reflected operation
         if isinstance(other, Sequence):
             return vector(other)

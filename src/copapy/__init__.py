@@ -43,6 +43,7 @@ from ._quaternion import quaternion
 from ._tensors import tensor, zeros, ones, arange, eye, identity, diagonal, concat, ravel, matmul
 from ._math import sqrt, abs, sign, sin, cos, tan, tanh, asin, acos, atan, atan2, log, exp, pow, clamp, minimum, maximum, min, max
 from ._complex import cxvalue, cxtensor
+from ._fixed64 import fixed64
 from ._casts import cast, to_float, to_int, to_bool, to_byte, pack, unpack
 from ._linalg import solve, inv, det, cholesky, solve_triangular, cho_solve, svd
 from ._interp import interp, lerp
@@ -146,6 +147,7 @@ __all__ = [
     "quaternion",
     "cxvalue",
     "cxtensor",
+    "fixed64",
     "grad",
     "jacobian",
     "solve",

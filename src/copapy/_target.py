@@ -274,6 +274,8 @@ def collect_roots(values: Any) -> list[Node]:
             add_root(input.net)
         elif isinstance(input, cp.cxvalue | cp.cxtensor):
             add((input.real, input.imag))
+        elif isinstance(input, cp.fixed64):
+            add(input.words)
         elif isinstance(input, dict):
             add(list(input.values()))
         elif isinstance(input, Iterable) and not isinstance(input, str | bytes):
@@ -343,6 +345,8 @@ class _TargetBase():
     def read_value(self, variables: NumLike) -> float | int | bool: ...
     @overload
     def read_value(self, variables: ArrayType[U]) -> ArrayType[U]: ...
+    @overload
+    def read_value(self, variables: 'cp.fixed64') -> 'cp.fixed64': ...
     @overload
     def read_value(self, variables: Iterable[uni[U]]) -> list[U]: ...
     @overload
@@ -416,6 +420,10 @@ class _TargetBase():
         if isinstance(variables, cp.cxtensor):
             return cp.cxtensor(self._read_value(variables.real), self._read_value(variables.imag))
 
+        if isinstance(variables, cp.fixed64):
+            words = array.flatten_data(self._read_value(variables.words))
+            return cp.fixed64._from_flat_words(words, variables.shape)
+
         if isinstance(variables, dict):
             return {k: self._read_value(v) for k, v in variables.items()}
 
@@ -453,7 +461,7 @@ class _TargetBase():
         else:
             raise ValueError(f"Unsupported value type: {var_type}")
 
-    def write_value(self, variables: value[Any] | array[Any] | Iterable[Any], data: int | float | Iterable[Any]) -> None:
+    def write_value(self, variables: 'value[Any] | array[Any] | cp.fixed64 | Iterable[Any]', data: Any) -> None:
         """Write to a copapy value on the target.
 
         Arguments:
@@ -469,6 +477,10 @@ class _TargetBase():
 
     def _add_writes(self, dw: binw.data_writer, variables: Any, data: Any) -> None:
         """Adds the COPY_DATA commands of write_value to dw"""
+        if isinstance(variables, cp.fixed64):
+            self._add_writes(dw, variables.words, variables._like_words(data))
+            return
+
         if isinstance(variables, array):
             assert isinstance(data, Iterable), "Data for an array must be a sequence"
             assert variables.net in self._values, f"Array {variables} not found. It might not have been compiled for the target."

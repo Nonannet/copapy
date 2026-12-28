@@ -10,6 +10,7 @@ from functools import reduce
 import builtins
 import math
 from ._helper_types import U
+import copapy as cp
 
 if TYPE_CHECKING:
     from ._complex import cxvalue, cxtensor  # _complex imports this module
@@ -517,6 +518,8 @@ def clamp(x: vector[U], min_value: uni[U], max_value: uni[U]) -> vector[U]: ...
 def clamp(x: tensor[U], min_value: uni[U], max_value: uni[U]) -> tensor[U]: ...
 @overload
 def clamp(x: array[Any], min_value: 'array[Any] | NumLike', max_value: 'array[Any] | NumLike') -> array[Any]: ...
+@overload
+def clamp(x: 'cp.fixed64', min_value: Any, max_value: Any) -> 'cp.fixed64': ...
 def clamp(x: Any, min_value: Any, max_value: Any) -> Any:
     """Clamp function to limit a value between a minimum and maximum.
 
@@ -525,7 +528,7 @@ def clamp(x: Any, min_value: Any, max_value: Any) -> Any:
     min_value.
 
     Arguments:
-        x: Input value, vector, tensor or array
+        x: Input value, vector, tensor, array or fixed64
         min_value: Minimum limit
         max_value: Maximum limit
 
@@ -553,8 +556,14 @@ def minimum(x: uni[U] | tensor[U], y: tensor[U]) -> tensor[U]: ...
 def minimum(x: array[Any], y: 'array[Any] | NumLike') -> array[Any]: ...
 @overload
 def minimum(x: NumLike, y: array[Any]) -> array[Any]: ...
+@overload
+def minimum(x: 'cp.fixed64', y: Any) -> 'cp.fixed64': ...
+@overload
+def minimum(x: Any, y: 'cp.fixed64') -> 'cp.fixed64': ...
 def minimum(x: Any, y: Any) -> Any:
-    """Minimum function to get the smaller of two values.
+    """Minimum function to get the smaller of two values. With a fixed64 the
+    comparison and the result are exact, the other operand is converted to
+    fixed64.
 
     Arguments:
         x: First value
@@ -563,6 +572,8 @@ def minimum(x: Any, y: Any) -> Any:
     Returns:
         Minimum of x and y
     """
+    if isinstance(x, cp.fixed64) or isinstance(y, cp.fixed64):
+        return cp.fixed64._min_max(x, y, 'min')
     if isinstance(x, array):
         return x._binary_op('min', y)
     if isinstance(y, array):
@@ -594,8 +605,14 @@ def maximum(x: uni[U] | tensor[U], y: tensor[U]) -> tensor[U]: ...
 def maximum(x: array[Any], y: 'array[Any] | NumLike') -> array[Any]: ...
 @overload
 def maximum(x: NumLike, y: array[Any]) -> array[Any]: ...
+@overload
+def maximum(x: 'cp.fixed64', y: Any) -> 'cp.fixed64': ...
+@overload
+def maximum(x: Any, y: 'cp.fixed64') -> 'cp.fixed64': ...
 def maximum(x: Any, y: Any) -> Any:
-    """Maximum function to get the larger of two values.
+    """Maximum function to get the larger of two values. With a fixed64 the
+    comparison and the result are exact, the other operand is converted to
+    fixed64.
 
     Arguments:
         x: First value
@@ -604,6 +621,8 @@ def maximum(x: Any, y: Any) -> Any:
     Returns:
         Maximum of x and y
     """
+    if isinstance(x, cp.fixed64) or isinstance(y, cp.fixed64):
+        return cp.fixed64._min_max(x, y, 'max')
     if isinstance(x, array):
         return x._binary_op('max', y)
     if isinstance(y, array):

@@ -17,7 +17,7 @@ delayed time constant, which is zero at the first run, instead of masking.
 """
 import math
 from typing import Any, Callable, Sequence, TypeVar, overload
-from ._basic_types import value, Net, Delay, TimeStep, transl_type, value_from_number, to_float, unifloat, uniint, AnyNumLike
+from ._basic_types import value, Net, Delay, ArrayDelay, TimeStep, transl_type, value_from_number, to_float, unifloat, uniint, AnyNumLike
 from ._arrays import array, ArrayType, _flatten
 from ._vectors import vector, cross
 from ._tensors import tensor
@@ -25,9 +25,10 @@ from ._quaternion import quaternion
 from ._math import sqrt, atan2, maximum
 from ._flow import iif
 from ._complex import cxvalue, cxtensor
+from ._fixed64 import fixed64
 from ._helper_types import U, BinOp
 
-T = TypeVar("T", bound='value[Any] | ArrayType[Any] | tuple[Any, ...] | list[Any] | int | float')
+T = TypeVar("T", bound='value[Any] | ArrayType[Any] | fixed64 | tuple[Any, ...] | list[Any] | int | float')
 
 dt: value[float] = value(Net('float', TimeStep()), 'float')
 """Period of the task computing the value in seconds. It is set at deployment,
@@ -84,13 +85,15 @@ def delay(x: cxvalue, init: Any = 0, n: int = 1) -> cxvalue: ...
 @overload
 def delay(x: cxtensor, init: Any = 0, n: int = 1) -> cxtensor: ...
 @overload
+def delay(x: fixed64, init: Any = 0, n: int = 1) -> fixed64: ...
+@overload
 def delay(x: Sequence[Any], init: Any = 0, n: int = 1) -> Any: ...
 def delay(x: Any, init: Any = 0, n: int = 1) -> Any:
     """Value of x at the n-th previous run of the task (z^-n). For the
     first n runs the result is the initial value.
 
     Arguments:
-        x: Value, vector, tensor, cxvalue, cxtensor or a tuple or list of them
+        x: Value, vector, tensor, cxvalue, cxtensor, fixed64 or a tuple or list of them
         init: Initial value: a number for all elements or the same
             structure as x
         n: Number of runs to delay
@@ -136,6 +139,9 @@ def _map_init(x: Any, init: Any, func: BinOp) -> Any:
     """Applies func to each scalar of x and its initial value"""
     if isinstance(x, value | int | float):
         return func(x, init)
+    if isinstance(x, fixed64):
+        assert func is delay_value, "Fixed64 numbers are only delayed"
+        return x._delayed(init)
     if isinstance(x, cxvalue):
         c = _complex_init(init)
         return cxvalue(_map_part(x.real, c.real, func), _map_part(x.imag, c.imag, func))
@@ -161,10 +167,14 @@ def _map_init(x: Any, init: Any, func: BinOp) -> Any:
     raise TypeError(f"Unsupported type {type(x).__name__}")
 
 
-def _state(init: Any, delays: list[Delay]) -> Any:
+def _state(init: Any, delays: list[Delay | ArrayDelay]) -> Any:
     """Delays without input for each number of the structure init"""
     if isinstance(init, value):
         raise TypeError("Initial values must be numbers, not copapy values")
+    if isinstance(init, fixed64):
+        state, array_node = init._state()
+        delays.append(array_node)
+        return state
     if isinstance(init, int | float):
         node = Delay(init)
         delays.append(node)
@@ -176,12 +186,19 @@ def _state(init: Any, delays: list[Delay]) -> Any:
     raise TypeError(f"Unsupported type of the initial value: {type(init).__name__}")
 
 
-def _close(state: Any, out: Any, delays: list[Delay]) -> None:
+def _close(state: Any, out: Any, delays: list[Delay | ArrayDelay]) -> None:
     """Sets the input of each delay of state to the corresponding scalar of out"""
-    if isinstance(state, value):
+    if isinstance(state, fixed64):
+        if not isinstance(out, fixed64) or out.shape != state.shape:
+            raise TypeError(f"feedback function must return a fixed64 of shape {state.shape}")
+        array_node = delays.pop(0)
+        assert isinstance(array_node, ArrayDelay)
+        array_node.input = out._delay_input()
+    elif isinstance(state, value):
         if not isinstance(out, value | int | float):
             raise TypeError(f"feedback function returned {type(out).__name__} for a scalar")
         node = delays.pop(0)
+        assert isinstance(node, Delay)
         if isinstance(out, value):
             if transl_type(out.dtype) != node.dtype:
                 if node.dtype != 'float':
@@ -214,14 +231,14 @@ def feedback(func: Callable[[Any], T], init: Any) -> T:
 
     Arguments:
         func: Function computing the new result from the previous one
-        init: Initial value: a number, a vector or tensor of numbers or a
-            tuple or list of them. Its structure and types are the
+        init: Initial value: a number, a vector, tensor or fixed64 of numbers
+            or a tuple or list of them. Its structure and types are the
             structure and types of the result.
 
     Returns:
         The result of func
     """
-    delays: list[Delay] = []
+    delays: list[Delay | ArrayDelay] = []
     state = _state(init, delays)
     out = func(state)
     _close(state, out, delays)
@@ -268,6 +285,8 @@ def _check_frame(frame: str) -> bool:
 
 
 @overload
+def integrate(x: 'unifloat | uniint | ArrayType[Any]', init: fixed64, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> fixed64: ...
+@overload
 def integrate(x: 'unifloat | uniint', init: float = 0.0, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> value[float]: ...
 @overload
 def integrate(x: vector[Any], init: Any = 0.0, method: str = 'trapezoid', dt: 'unifloat | None' = None) -> vector[float]: ...
@@ -287,12 +306,14 @@ def integrate(x: Any, init: Any = 0.0, method: str = 'trapezoid', dt: 'unifloat 
 
     Arguments:
         x: Value, vector or tensor to integrate
-        init: Initial value of the integral, a number or the structure of x
+        init: Initial value of the integral, a number or the structure of x.
+            With a fixed64 of numbers the integral is a fixed64: the increments
+            are accumulated with a constant resolution of 2^-32.
         method: 'forward', 'backward' or 'trapezoid'
         dt: Time step, by default the period of the task
 
     Returns:
-        Integral as float value, vector or tensor
+        Integral as float value, vector or tensor or as fixed64 (see init)
     """
     _check_method(method)
     if isinstance(x, quaternion):
@@ -306,6 +327,10 @@ def integrate(x: Any, init: Any = 0.0, method: str = 'trapezoid', dt: 'unifloat 
         increment = x * gated(time_constant(dt, 1.0, 1))
     else:
         increment = (x + delay(x)) * gated(time_constant(dt, 0.5, 1))
+    if isinstance(init, fixed64):
+        if not init.shape and isinstance(x, ArrayType):
+            init = init._repeated(x.shape)
+        return feedback(lambda prev: prev + increment, init)
     return feedback(lambda prev: prev + increment, _like(x, init))
 
 
@@ -314,7 +339,7 @@ def rate(x: 'unifloat | uniint', dt: 'unifloat | None' = None) -> value[float]: 
 @overload
 def rate(x: vector[Any], dt: 'unifloat | None' = None) -> vector[float]: ...
 @overload
-def rate(x: tensor[Any], dt: 'unifloat | None' = None) -> tensor[float]: ...
+def rate(x: tensor[Any] | fixed64, dt: 'unifloat | None' = None) -> tensor[float]: ...
 def rate(x: Any, dt: 'unifloat | None' = None) -> Any:
     """Rate of change of x over time (derivative by the backward difference
     (x[k] - x[k-1]) / dt). It is 0 at the first run of the task.
@@ -322,18 +347,19 @@ def rate(x: Any, dt: 'unifloat | None' = None) -> Any:
     The angular velocity of an orientation is computed by angular_rate.
 
     Arguments:
-        x: Value, vector or tensor
+        x: Value, vector, tensor or fixed64
         dt: Time step, by default the period of the task
 
     Returns:
-        Rate as float value, vector or tensor
+        Rate as float value, vector or tensor (a tensor for a fixed64)
     """
     if isinstance(x, quaternion):
         raise TypeError("The rate of a quaternion is not computed component-wise, "
                         "use angular_rate for the angular velocity")
     if isinstance(x, tuple | list | array):
         raise TypeError(f"Unsupported type {type(x).__name__}, use a vector or tensor")
-    return (x - delay(x)) * gated(time_constant(dt, 1.0, -1))
+    difference = x.sub_to_float(delay(x)) if isinstance(x, fixed64) else x - delay(x)
+    return difference * gated(time_constant(dt, 1.0, -1))
 
 
 # Truncation error of the series of the rotation (float32 precision)

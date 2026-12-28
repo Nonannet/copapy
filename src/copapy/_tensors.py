@@ -371,8 +371,8 @@ class tensor(ArrayType[TNum]):
         return ret
 
     def _elementwise_operand(self, other: Any) -> Any:
-        if isinstance(other, cp.cxvalue | cp.cxtensor):
-            return NotImplemented  # cxtensor and cxvalue implement the reflected operation
+        if isinstance(other, cp.cxvalue | cp.cxtensor | cp.fixed64):
+            return NotImplemented  # These implement the reflected operation
         if isinstance(other, Sequence | vector):
             return tensor(other)
         return other
@@ -836,23 +836,28 @@ def ones(shape: Sequence[int] | int) -> tensor[int]:
 def concat(tensors: Sequence[vector[U]]) -> vector[U]: ...
 @overload
 def concat(tensors: Sequence[tensor[U]], axis: int = 0) -> tensor[U]: ...
-def concat(tensors: Sequence[tensor[U] | vector[U]], axis: int = 0) -> tensor[U] | vector[U]:
-    """Concatenate tensors or vectors along a specified axis.
+@overload
+def concat(tensors: 'Sequence[cp.fixed64]', axis: int = 0) -> 'cp.fixed64': ...
+def concat(tensors: Sequence[Any], axis: int = 0) -> Any:
+    """Concatenate tensors, vectors or fixed64 arrays along a specified axis.
 
     Arguments:
-        tensors: Tensors or vectors to concatenate. Must have the same shape except for the specified axis.
+        tensors: Tensors, vectors or fixed64 arrays to concatenate. Must have the same shape except for
+            the specified axis. With a fixed64 the other arrays are converted to fixed64.
         axis: Axis along which to concatenate (default 0).
 
     Returns:
-        A new tensor or vector resulting from concatenation.
+        A new tensor, vector or fixed64 resulting from concatenation.
     """
     assert tensors, "At least one tensor must be provided"
+    if any(isinstance(item, cp.fixed64) for item in tensors):
+        return cp.fixed64._concat(tensors, axis)
 
     # Check if all inputs are vectors
     all_vectors = all(isinstance(item, vector) for item in tensors)
 
     # Convert vectors to tensors for uniform processing
-    tensor_list: list[tensor[U]] = []
+    tensor_list: list[tensor[Any]] = []
     for item in tensors:
         if isinstance(item, vector):
             tensor_list.append(tensor(item.values, item.shape))
@@ -882,7 +887,7 @@ def concat(tensors: Sequence[tensor[U] | vector[U]], axis: int = 0) -> tensor[U]
     inner_block = math.prod(first_shape[axis + 1:])
     outer_block = math.prod(first_shape[:axis])
 
-    new_values: list[uni[U]] = []
+    new_values: list[uni[Any]] = []
 
     for outer in range(outer_block):
         for t in tensor_list:

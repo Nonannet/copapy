@@ -9,6 +9,7 @@ from ._basic_types import Net, Node, unifloat, ArrayNet, ArrayConst, ArrayOp, Ar
 from ._linalg import solve_arrays, inv_array
 from ._interp import get_table_delta
 from ._fft import _fft_op, _IMAG, _HERMITIAN, _FOLD, _PACKED
+from ._fixed64 import fixed64, _to_tensor
 
 # Operations with a derivative of 0 (integer results)
 _ZERO_GRAD_OPS = ('ge', 'gt', 'eq', 'ne', 'floordiv', 'floordivc', 'lshift', 'rshift', 'bwand', 'bwor', 'bwxor', 'int', 'bool', 'byte', 'sign', 'argsort', 'gtabs')
@@ -47,6 +48,34 @@ def _zero_elements(arr: array[Any], start: int, stop: int) -> bool:
     if isinstance(source, ArrayPack):
         return all(isinstance(net.source, Constant) and net.source.value == 0 for net in source.args[start:stop])
     return False
+
+
+def _scatter(g: array[Any], params: Net, length: int) -> array[Any]:
+    """Gradient of the array of the given length read by a strided copy with
+    the parameters params, g is the gradient of the copy"""
+    node = _add_array_op('scatteradd_floatarr', [g.net, params, value_from_number(length).net], length)
+    assert isinstance(node.result, ArrayNet)
+    return array._from_net(node.result, (length,))
+
+
+# The gradient of fixed64 numbers is stored like their words [lo, hi]: a number
+# is hi + lo / 2^32, so the gradient of hi is the gradient of the number. The
+# gradient of lo is set to 0 instead of 2^-32 times this gradient, because lo
+# depends on other values only by the fx64 operations. Operations on the words
+# (copies, selections by a multiplication with 0 or 1) need no special rules.
+
+def _words_grad(g: array[Any]) -> array[Any]:
+    """Gradient of the words of fixed64 numbers from the gradient of the numbers"""
+    n = g.size
+    params = array([1] + [1, 1, 1, n] + [0, 0, 0, 2], 'int')  # Strided copy of the words hi
+    return _scatter(g, params.net, 2 * n)
+
+
+def _numbers_grad(g: array[Any]) -> array[Any]:
+    """Gradient of fixed64 numbers from the gradient of their words, the reverse of _words_grad"""
+    ret = g.reshape(-1, 2)[:, 1]
+    assert isinstance(ret, array)
+    return ret
 
 
 def _svd_grad(out: array[Any], g: array[Any], m: int, n: int) -> array[Any]:
@@ -94,31 +123,39 @@ def grad(x: Any, y: value[Any]) -> unifloat: ...
 @overload
 def grad(x: Any, y: vector[Any]) -> vector[float]: ...
 @overload
-def grad(x: Any, y: tensor[Any]) -> tensor[float]: ...
+def grad(x: Any, y: tensor[Any] | fixed64) -> tensor[float]: ...
 @overload
 def grad(x: Any, y: array[Any]) -> array[float]: ...
 @overload
 def grad(x: Any, y: quaternion) -> quaternion: ...
 @overload
 def grad(x: Any, y: Sequence[value[Any]]) -> list[unifloat]: ...
-def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any] | array[Any] | quaternion) -> Any:
+def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any] | array[Any] | quaternion | fixed64) -> Any:
     """Returns the partial derivative dx/dy where x needs to be a scalar
-    and y might be a scalar, a list of scalars, a vector, matrix or array. It
-    uses automatic differentiation in reverse-mode.
+    and y might be a scalar, a list of scalars, a vector, matrix, array or
+    fixed64. It uses automatic differentiation in reverse-mode.
 
     Element-wise array operations, sum, min, max, dot, matrix products,
     Fourier transforms and strided copies (transposing, slicing,
     broadcasting) are differentiated by array operations. Convolutions,
     pooling and sorting are not supported.
 
+    Sums and differences of fixed64 numbers are differentiated as exact
+    operations: the rounding and the saturation at the limits of the range are
+    ignored. The derivative is always a float.
+
     Arguments:
         x: Value to return derivative of
         y: Value(s) to derive in respect to
 
     Returns:
-        Derivative of x with the type and dimensions of y
+        Derivative of x with the type and dimensions of y, for a fixed64 a
+        float tensor
     """
     assert isinstance(x, value), f"Argument x for grad function must be a copapy value but is {type(x)}."
+
+    if isinstance(y, fixed64):
+        return _to_tensor(_numbers_grad(grad(x, y.words)), y.shape)
 
     y_values: list[Any]
     if isinstance(y, value):
@@ -276,10 +313,7 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
         elif opn == 'copy32':
             # The gradient is added at the positions the elements were copied from
             assert isinstance(args[0], ArrayNet)
-            length = args[0].length
-            scatter = _add_array_op('scatteradd_floatarr', [g.net, node.args[1], value_from_number(length).net], length)
-            assert isinstance(scatter.result, ArrayNet)
-            add_grad(a, array._from_net(scatter.result, (length,)))
+            add_grad(a, _scatter(g, node.args[1], args[0].length))
 
         elif opn == 'scatteradd':
             # Adjoint of the strided copy that was scattered back
@@ -287,6 +321,19 @@ def grad(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any
             copy = _add_array_op('copy32_arr', [g.net, node.args[1]], args[0].length, 'float')
             assert isinstance(copy.result, ArrayNet)
             add_grad(a, array._from_net(copy.result, (args[0].length,)))
+
+        elif opn in ('fx64add', 'fx64sub'):
+            # The gradient of the words passes to the words of the operands
+            add_grad(a, g)
+            if args[1].dtype == 'float':
+                add_grad(b, _numbers_grad(g))
+            else:
+                add_grad(b, g if opn == 'fx64add' else -g)
+
+        elif opn == 'fx64subf':
+            words = _words_grad(g)
+            add_grad(a, words)
+            add_grad(b, -words)
 
         elif opn in ('lerp', 'bsearch'):
             # a is the table (lerp) or the grid (bsearch), b the position
@@ -437,14 +484,14 @@ def jacobian(x: value[Any], y: quaternion) -> quaternion: ...
 @overload
 def jacobian(x: vector[Any] | tensor[Any] | quaternion, y: value[Any] | vector[Any] | tensor[Any] | quaternion) -> tensor[float]: ...
 @overload
-def jacobian(x: Any, y: tensor[Any]) -> tensor[float]: ...
+def jacobian(x: Any, y: tensor[Any] | fixed64) -> tensor[float]: ...
 @overload
 def jacobian(x: Sequence[Any], y: Sequence[value[Any]]) -> list[list[unifloat]]: ...
 @overload
 def jacobian(x: Sequence[Any], y: value[Any]) -> list[unifloat]: ...
-def jacobian(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any] | quaternion) -> Any:
+def jacobian(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor[Any] | quaternion | fixed64) -> Any:
     """Returns the Jacobian dx/dy where x and y might be a scalar, a list of
-    scalars, a vector or a tensor. The result has the shape x.shape + y.shape.
+    scalars, a vector or a tensor, y also a fixed64. The result has the shape x.shape + y.shape.
     It is calculated with one reverse-mode pass of grad per element of x.
 
     For a scalar x the result is the same as of grad(x, y). The result is
@@ -477,7 +524,7 @@ def jacobian(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor
     y_shape: tuple[int, ...]
     if isinstance(y, value):
         y_shape = ()
-    elif isinstance(y, vector | tensor | quaternion):
+    elif isinstance(y, vector | tensor | quaternion | fixed64):
         y_shape = y.shape
     else:
         y_shape = (len(y),)
@@ -489,7 +536,7 @@ def jacobian(x: Any, y: value[Any] | Sequence[value[Any]] | vector[Any] | tensor
     # Elements of x that are constants have a derivative of 0
     rows = [_flat_grad(grad(xi, y)) if isinstance(xi, value) else [0.0] * y_size for xi in x_values]
 
-    if isinstance(x, vector | tensor | quaternion) or isinstance(y, vector | tensor | quaternion):
+    if isinstance(x, vector | tensor | quaternion) or isinstance(y, vector | tensor | quaternion | fixed64):
         return tensor([v for row in rows for v in row], x_shape + y_shape)
     if isinstance(y, value):
         return [row[0] for row in rows]
