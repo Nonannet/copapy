@@ -38,6 +38,29 @@ def test_construction():
     assert cp.vector(cp.tensor([1, 2])).shape == (2,)
 
 
+def test_construction_from_tensor():
+    """The elements of a 1D tensor, a packed tensor stays packed"""
+    const: cp.vector[float] = cp.vector(cp.tensor(A))
+    assert const.values == (1.0, 2.0, 3.0) and const.shape == (3,)
+
+    scale = cp.value(2.0)
+    small: cp.vector[float] = cp.vector(cp.tensor([cp.value(x) for x in A]) * scale)
+    assert isinstance(small, cp.vector) and isinstance(small[0], cp.value)
+
+    nums = [float(i) for i in range(200)]
+    t = cp.tensor(cp.array(nums)) * scale
+    large, unpacked = cp.vector(t), cp.vector(t, packed=False)
+    assert t._array is not None and large._array is t._array  # Same memory, no code for each element
+    assert unpacked._array is None
+    res_small, res_large, res_unpacked = evaluate(small, large + 1.0, unpacked + 1.0)
+    assert list(res_small) == [2.0, 4.0, 6.0]
+    assert list(res_large) == list(res_unpacked) == [2.0 * x + 1.0 for x in nums]
+
+    for shape in ((), (1, 3), (3, 1)):
+        with pytest.raises(ValueError, match='1D tensor'):
+            cp.vector(cp.tensor([1.0] * (3 if shape else 1), shape))
+
+
 def test_sequence_protocol():
     v = cp.vector([10, 20, 30, 40])
 

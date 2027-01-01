@@ -25,7 +25,7 @@ class vector(ArrayType[TNum]):
 
     pack_threshold: int | None = 64
 
-    def __init__(self, values: 'Iterable[uni[TNum]] | array[TNum]', packed: bool | None = None):
+    def __init__(self, values: 'cp.tensor[TNum] | Iterable[uni[TNum]] | array[TNum]', packed: bool | None = None):
         """Create a vector with given values.
 
         Arguments:
@@ -39,7 +39,12 @@ class vector(ArrayType[TNum]):
                 raise ValueError(f"A vector requires a 1D array, got shape {values.shape}")
             self._init_from_array(values, packed)
             return
-        # 0-d tensors (e.g. from iterating a 1D tensor) are unwrapped to their scalar
+        if isinstance(values, cp.tensor):
+            if values.ndim != 1:
+                raise ValueError(f"A vector requires a 1D tensor, got shape {values.shape}")
+            self._copy_elements(values, packed)
+            return
+        # 0-d tensors (e.g. elements of a 1D tensor) are unwrapped to their scalar
         elements = tuple(v.values[0] if isinstance(v, ArrayType) and not v.shape else v for v in values)
         self._set_elements(elements, (len(elements),), packed)
 
