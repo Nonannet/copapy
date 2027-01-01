@@ -177,6 +177,71 @@ def _int_pow(x: int, y: int) -> int:
 
 
 @overload
+def remainder(x: float | int, y: float | int) -> float: ...
+@overload
+def remainder(x: value[Any], y: NumLike) -> value[float]: ...
+@overload
+def remainder(x: NumLike, y: value[Any]) -> value[float]: ...
+@overload
+def remainder(x: vector[Any], y: VecNumLike) -> vector[float]: ...
+@overload
+def remainder(x: VecNumLike, y: vector[Any]) -> vector[float]: ...
+@overload
+def remainder(x: tensor[Any], y: TensorNumLike) -> tensor[float]: ...
+@overload
+def remainder(x: TensorNumLike, y: tensor[Any]) -> tensor[float]: ...
+@overload
+def remainder(x: array[Any], y: 'array[Any] | NumLike') -> array[float]: ...
+@overload
+def remainder(x: NumLike, y: array[Any]) -> array[float]: ...
+def remainder(x: Any, y: Any) -> Any:
+    """Remainder of x / y with the quotient rounded to the nearest integer n
+    (ties to even): x - n * y, like math.remainder. The result is in the range
+    [-abs(y) / 2, abs(y) / 2]. This wraps an angle or the difference of two
+    angles to [-pi, pi]:
+
+        >>> error = cp.remainder(target - angle, 2 * math.pi)
+
+    Unlike for the modulo operator % and for numpy.remainder the sign of the
+    result is not the sign of y.
+
+    On the target the quotient must be below 2^22 (4e6). The rounding error is
+    about the float32 resolution of x, so the result can exceed the range by
+    this error and a quotient close to a tie can be rounded to either side. For
+    y = 0 the result is x (like for % with int values), for Python numbers a
+    ValueError is raised.
+
+    Arguments:
+        x: Dividend
+        y: Divisor
+
+    Returns:
+        Remainder as float
+    """
+    if isinstance(x, int | float) and isinstance(y, int | float):
+        return math.remainder(x, y)
+    for v in (x, y):
+        if not isinstance(v, int | float | value | vector | tensor | array):
+            raise TypeError(f"remainder is not supported for {type(v).__name__}")
+
+    elements = [v for v in (x, y) if isinstance(v, vector | tensor)]
+    if elements:
+        is_tensor = any(isinstance(v, tensor) for v in elements)
+        constant = not isinstance(x, value) and not isinstance(y, value) and all(v._is_constant() for v in elements)
+        if constant or all(v._get_array() is None for v in elements):
+            return _map2_tensor(x, y, remainder) if is_tensor else _map2_vector(x, y, remainder)
+        a, b = (v._force_array() if isinstance(v, vector | tensor) else v for v in (x, y))
+        return (tensor if is_tensor else vector)._from_array(remainder(a, b))
+
+    # The float32 addition rounds the quotient to an integer: the sum is between
+    # 2^23 and 2^24, where the resolution is 1. The conversion to int is exact, it
+    # makes n a constant for the derivative.
+    offset = 1.5 * 2.0 ** 23
+    n = cp.to_float(cp.to_int(x / y + offset)) - offset
+    return x - n * y
+
+
+@overload
 def sqrt(x: float | int) -> float: ...
 @overload
 def sqrt(x: value[Any]) -> value[float]: ...
@@ -429,6 +494,50 @@ def tanh(x: Any) -> Any:
     if isinstance(x, vector | tensor | array):
         return _map1(x, tanh, 'tanh')
     return math.tanh(x)
+
+
+@overload
+def degrees(x: float | int) -> float: ...
+@overload
+def degrees(x: value[Any]) -> value[float]: ...
+@overload
+def degrees(x: vector[Any]) -> vector[float]: ...
+@overload
+def degrees(x: tensor[Any]) -> tensor[float]: ...
+@overload
+def degrees(x: array[Any]) -> array[float]: ...
+def degrees(x: Any) -> Any:
+    """Convert an angle from radians to degrees
+
+    Arguments:
+        x: Angle in radians
+
+    Returns:
+        Angle in degrees
+    """
+    return x * (180.0 / math.pi)
+
+
+@overload
+def radians(x: float | int) -> float: ...
+@overload
+def radians(x: value[Any]) -> value[float]: ...
+@overload
+def radians(x: vector[Any]) -> vector[float]: ...
+@overload
+def radians(x: tensor[Any]) -> tensor[float]: ...
+@overload
+def radians(x: array[Any]) -> array[float]: ...
+def radians(x: Any) -> Any:
+    """Convert an angle from degrees to radians
+
+    Arguments:
+        x: Angle in degrees
+
+    Returns:
+        Angle in radians
+    """
+    return x * (math.pi / 180.0)
 
 
 # Debug test stencil, exported by copapy.backend

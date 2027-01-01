@@ -81,6 +81,8 @@ FUNCTIONS: dict[str, tuple[Callable[[Any, Any], Any], Callable[[float, float], f
     'maximum scalar': (lambda x, y: cp.maximum(0.5, x), lambda a, b: max(a, 0.5)),
     'atan2': (lambda x, y: cp.atan2(x, y), lambda a, b: math.atan2(a, b)),
     'atan2 scalar': (lambda x, y: cp.atan2(0.5, x), lambda a, b: math.atan2(0.5, a)),
+    'remainder': (lambda x, y: cp.remainder(x, y), lambda a, b: math.remainder(a, b)),
+    'remainder scalar': (lambda x, y: cp.remainder(x, 1.5), lambda a, b: math.remainder(a, 1.5)),
     'pow': (lambda x, y: cp.pow(cp.abs(x), y), lambda a, b: abs(a) ** b),
     'pow scalar': (lambda x, y: cp.pow(2.5, x), lambda a, b: 2.5 ** a),
     'gt': (lambda x, y: x > y, lambda a, b: a > b),

@@ -106,6 +106,21 @@ def test_autograd_neg():
     assert tg.read_value(grad_xy) == pytest.approx([2.0, -1.5], rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
 
 
+def test_autograd_remainder():
+    """remainder(a, b) is a - n * b with a constant integer n"""
+    a, b, i = value(7.3), value(-2.0), value(8)
+    terms = [cp.remainder(a, b), cp.remainder(a, 2.0), cp.remainder(7.3, b), cp.remainder(i, b)]
+    grads = [grad(terms[0], (a, b)), grad(terms[1], (a, b)), grad(terms[2], (a, b)), grad(terms[3], (i, b))]
+
+    tg = cp.Target()
+    tg.compile(*grads)
+    tg.run()
+
+    expected = [[1.0, 4.0], [1.0, 0.0], [0.0, 4.0], [1.0, 4.0]]
+    for dg, ref in zip(grads, expected):
+        assert tg.read_value(dg) == pytest.approx(ref, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+
+
 def test_autograd_atan2_min_max():
     a, b = value(0.7), value(-1.3)
     terms = [cp.atan2(a, b), cp.maximum(a, b) * 2.0 + cp.minimum(a, b), cp.sign(a) * b]

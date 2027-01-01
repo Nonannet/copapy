@@ -1,5 +1,6 @@
 """Scalar math functions: compiled results and direct Python evaluation."""
 import math
+import struct
 from typing import Any, Callable
 
 import pytest
@@ -37,6 +38,8 @@ UNARY_CASES: list[tuple[Callable[..., Any], Callable[..., Any], list[float]]] = 
     (cp.asin, math.asin, ARC_VALS),
     (cp.acos, math.acos, ARC_VALS),
     (cp.atan, math.atan, ARC_VALS + [-1000.0, -10.0, -2.0, 2.0, 10.0, 1000.0]),
+    (cp.degrees, math.degrees, TRIG_VALS + [math.pi, -math.pi / 2]),
+    (cp.radians, math.radians, TRIG_VALS + [180.0, -90.0, 360.0]),
     (cp.abs, abs, [-1000.5, -2.5, -0.0, 0.0, 2.5, 1000.5]),
     (cp.sign, sign_ref, [-1000.5, -2.5, 0.0, 2.5, 1000.5]),
     (cp.nn.relu, lambda x: max(x, 0.0), [-1000.5, -2.5, 0.0, 2.5, 1000.5]),
@@ -65,6 +68,7 @@ BINARY_CASES: list[tuple[Callable[..., Any], Callable[..., Any], list[tuple[floa
                             (0.0, 3.0), (0.0, -3.0), (0.95, 0.01), (-100.0, 0.5)]),
     (cp.pow, math.pow, [(2.0, 3.0), (2.5, 2.0), (2.5, 0.5), (9.0, -1.0), (2.5, 2.111), (0.5, -2.0), (10.0, 0.0), (0.0, 2.0)]),
     (cp.minimum, min, [(1.0, 2.0), (2.0, 1.0), (-1.5, -1.5), (-3.0, 5.0), (0.0, -0.5)]),
+    (cp.remainder, math.remainder, [(5.0, 3.0), (-5.0, 3.0), (5.0, -3.0), (1.0, 3.0), (0.0, 3.0), (7.5, 2.0), (3.0, 2.0), (5.0, 2.0)]),
     (cp.maximum, max, [(1.0, 2.0), (2.0, 1.0), (-1.5, -1.5), (-3.0, 5.0), (0.0, -0.5)]),
 ]
 
@@ -93,6 +97,128 @@ def test_clamp(x: float, lo: float, hi: float):
 
     res, = evaluate(cp.clamp(value(x), lo, hi))
     assert res == pytest.approx(ref, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+
+
+@pytest.mark.parametrize('name', ['degrees', 'radians'])
+def test_angle_conversion_types(name: str):
+    """Element-wise result of the type and shape of the input, as float also for ints"""
+    convert: Any = getattr(cp, name)
+    ref_func: Callable[[float], float] = getattr(math, name)
+    nums = [0.5, -math.pi, 3.0]
+    ref = [ref_func(x) for x in nums]
+    vals = [value(x) for x in nums]
+    assert list(convert(cp.vector(nums)).values) == pytest.approx(ref)  # pyright: ignore[reportUnknownMemberType]
+    vec, packed, mat, arr = convert(cp.vector(vals)), convert(cp.vector(vals, packed=True)), \
+        convert(cp.tensor([vals, vals])), convert(cp.array(nums))
+    int_val, int_arr = convert(value(2)), convert(cp.array([1, 2]))
+    assert isinstance(vec, cp.vector) and isinstance(packed, cp.vector)
+    assert isinstance(mat, cp.tensor) and mat.shape == (2, 3)
+    assert isinstance(arr, cp.array) and int_val.dtype == int_arr.dtype == 'float'
+    grad = cp.grad(convert(vals[0]), vals[0])
+    r_vec, r_packed, r_mat, r_arr, r_int, r_int_arr, r_grad = evaluate(vec, packed, mat, arr, int_val, int_arr, grad)
+    assert list(r_vec) == pytest.approx(ref, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert list(r_packed) == pytest.approx(ref, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert list(r_mat.values) == pytest.approx(ref * 2, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert list(r_arr) == pytest.approx(ref, rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert r_int == pytest.approx(ref_func(2), rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert list(r_int_arr) == pytest.approx([ref_func(1), ref_func(2)], rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+    assert r_grad == pytest.approx(ref_func(1), rel=1e-6)  # pyright: ignore[reportUnknownMemberType]
+
+
+def test_remainder_values():
+    """Exact results for exact quotients (ties to even) and small integers"""
+    vals = [(5.0, 3.0), (-5.0, 3.0), (5.0, -3.0), (1.0, 3.0), (0.0, 3.0), (6.0, 3.0), (7.5, 2.0), (-7.5, 2.0),
+            (1.0, 2.0), (3.0, 2.0), (5.0, 2.0), (-1.0, 2.0), (-3.0, 2.0), (-5.0, 2.0),  # Ties
+            (1e6, 0.375), (2.0 ** 22 - 1, 1.0), (2.0 ** 22 - 0.5, 1.0), (1.0 - 2.0 ** 22, 1.0), (1e-30, 2.0), (3e30, 2.5e30)]
+    ref = [math.remainder(x, y) for x, y in vals]
+    assert [cp.remainder(x, y) for x, y in vals] == ref
+    scalars = [r for x, y in vals for r in (cp.remainder(value(x), value(y)), cp.remainder(value(x), y))]
+    *res, arr = evaluate(*scalars, cp.remainder(cp.array([x for x, _ in vals]), cp.array([y for _, y in vals])))
+    assert res[::2] == res[1::2] == list(arr) == pytest.approx(ref, rel=1e-6, abs=0)  # pyright: ignore[reportUnknownMemberType]
+
+
+@pytest.mark.parametrize('y', [2 * math.pi, 360.0, -0.7])
+def test_remainder_accuracy(y: float):
+    """The error is not larger than the resolution of x as float32"""
+    def f32(v: float) -> float:
+        return float(struct.unpack('f', struct.pack('f', v))[0])
+
+    quotients = [q + d for q in (0, 1, -1, 7, -12, 150, -3001, 70000) for d in (-0.49, -0.2, 0.0, 0.1, 0.45)]
+    xs = [f32(q * y) for q in quotients]
+    res_const, res_var = evaluate(cp.remainder(cp.array(xs), y), cp.remainder(cp.array(xs), value(y)))
+    for x, *results in zip(xs, res_const, res_var):
+        for res in results:
+            assert abs(res - math.remainder(x, f32(y))) <= abs(x) * 2.0 ** -23, f"remainder({x}, {y})"
+
+
+def test_remainder_types():
+    """Element-wise float result of the type and shape of the input, also for ints"""
+    nums, divs = [5, -7, 9, 2], [3, 2, -4, 7]
+    ref = [math.remainder(x, y) for x, y in zip(nums, divs)]
+    ref_s = [math.remainder(x, 2.5) for x in nums]
+    ref_r = [math.remainder(7.5, y) for y in divs]
+
+    const = cp.remainder(cp.vector(nums), 2.5)
+    assert isinstance(const, cp.vector) and list(const.values) == ref_s
+
+    def vec(data: list[int]) -> Any:
+        return cp.vector(value(x) for x in data)
+
+    def packed(data: list[int]) -> Any:
+        return cp.vector([value(x) for x in data], packed=True)
+
+    def mat(data: list[int]) -> Any:
+        return cp.tensor([value(x) for x in data], (2, 2))
+
+    for make in (vec, packed, mat, cp.array):
+        x, y = make(nums), make(divs)
+        results = [cp.remainder(x, y), cp.remainder(x, 2.5), cp.remainder(x, value(2.5)), cp.remainder(7.5, y)]
+        for r in results:
+            assert type(r) is type(x) and r.shape == x.shape and r.dtype == 'float'
+        flat = [list(r.values) if isinstance(r, cp.vector | cp.tensor) else list(r) for r in evaluate(*results)]
+        assert flat == [ref, ref_s, ref_s, ref_r]
+
+    assert cp.remainder(value(7), 2).dtype == 'float'
+    assert evaluate(cp.remainder(value(7), 2), cp.remainder(7, value(4))) == [-1.0, -1.0]
+
+
+def test_remainder_mixed_elements():
+    """Numbers as elements (computed in double precision) next to values"""
+    xs, ys = [5.0, 7.5, 9.0, 3.0], [3.0, 2.0, 3.5, 2.0]
+    ref = [math.remainder(x, y) for x, y in zip(xs, ys)]
+    const, mixed = cp.vector(xs), [value(ys[0]), ys[1], value(ys[2]), ys[3]]
+    results = [cp.remainder(const, cp.vector(mixed)), cp.remainder(const, cp.vector(mixed, packed=True)),
+               cp.remainder(const, cp.tensor(mixed, packed=True)), cp.remainder(cp.tensor(xs), cp.vector(mixed))]
+    assert [type(r) for r in results] == [cp.vector, cp.vector, cp.tensor, cp.tensor]
+    assert [list(r.values) for r in evaluate(*results)] == [ref] * 4
+
+    large = [i * 0.75 - 30.0 for i in range(100)]  # Packed by its size
+    res = cp.remainder(cp.vector(large), value(4.0))
+    assert res._array is not None
+    assert list(evaluate(res)[0]) == [math.remainder(x, 4.0) for x in large]
+
+
+def test_remainder_special_values():
+    """y = 0 gives x on the target, an exception for Python numbers"""
+    zero = [(1.5, 0.0), (-2.0, -0.0), (0.0, 0.0), (7, 0)]
+    exprs = [r for x, y in zero for r in (cp.remainder(value(x), value(y)), cp.remainder(value(x), y))]
+    assert evaluate(*exprs) == [x for x, _ in zero for _ in range(2)]
+    assert list(evaluate(cp.remainder(cp.array([1.5, -2.0, 0.0]), value(0.0)))[0]) == [1.5, -2.0, 0.0]
+    for x, y in [(math.inf, 2.0), (math.nan, 2.0), (1.0, math.nan)]:
+        assert not math.isfinite(evaluate(cp.remainder(value(x), value(y)))[0])
+    for x, y in [(1.0, 0.0), (math.inf, 2.0)]:
+        with pytest.raises(ValueError):
+            cp.remainder(x, y)
+    for unsupported in (cp.cxvalue(value(1.0), 2.0), cp.fixed64(1.0), 1j):
+        with pytest.raises(TypeError):
+            cp.remainder(unsupported, value(2.0))  # type: ignore
+
+
+def test_remainder_wraps_angles():
+    """Shortest way between two angles, across the discontinuity at pi"""
+    target, angle = value(3.0), value(-3.0)
+    error = cp.remainder(target - angle, 2 * math.pi)
+    assert evaluate(error) == pytest.approx([6.0 - 2 * math.pi], abs=1e-6)  # pyright: ignore[reportUnknownMemberType]
 
 
 def test_power_operator():

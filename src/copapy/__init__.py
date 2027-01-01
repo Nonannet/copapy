@@ -41,7 +41,7 @@ from ._basic_types import NumLike, value, generic_sdb
 from ._vectors import vector, cross, dot, distance, scalar_projection, angle_between, rotate_vector, vector_projection
 from ._quaternion import quaternion
 from ._tensors import tensor, zeros, ones, arange, eye, identity, diagonal, concat, ravel, matmul
-from ._math import sqrt, abs, sign, sin, cos, tan, tanh, asin, acos, atan, atan2, log, exp, pow, clamp, minimum, maximum, min, max
+from ._math import sqrt, abs, sign, sin, cos, tan, tanh, asin, acos, atan, atan2, degrees, radians, log, exp, pow, remainder, clamp, minimum, maximum, min, max
 from ._complex import cxvalue, cxtensor
 from ._fixed64 import fixed64
 from ._casts import cast, to_float, to_int, to_bool, to_byte, pack, unpack
@@ -61,6 +61,7 @@ from . import filters
 from . import windows
 from . import fft
 from . import controller
+from . import geo
 from . import typing
 from typing import TYPE_CHECKING as _TYPE_CHECKING
 
@@ -122,9 +123,12 @@ __all__ = [
     "acos",
     "atan",
     "atan2",
+    "degrees",
+    "radians",
     "log",
     "exp",
     "pow",
+    "remainder",
     "clamp",
     "minimum",
     "maximum",
@@ -169,6 +173,7 @@ __all__ = [
     "windows",
     "fft",
     "controller",
+    "geo",
     "typing",
     "jit",
     "map_to_buffer",
