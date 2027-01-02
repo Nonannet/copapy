@@ -58,6 +58,32 @@ TRICORE_BRANCH_RELOCATIONS = ('R_TRICORE_24REL', 'R_TRICORE_15REL')
 
 SHF_EXECINSTR = 0x4
 
+# Xtensa: the jump and call instructions patched by relocations are 3 bytes
+# long, the relocation points to the first byte of the instruction
+XTENSA_INSTRUCTION_LENGTH = 3
+
+# Xtensa nop instructions for padding: nop.n (2 bytes) and nop (3 bytes), little endian
+XTENSA_NOP_N = b'\x3d\xf0'
+XTENSA_NOP = b'\xf0\x20\x00'
+
+
+def _call_length(reloc: pelfy.elf_relocation, default: int) -> int:
+    """Length of the call or jump instruction patched by reloc"""
+    if reloc.type in DOUBLE_CALL_RELOCATIONS:
+        return 8  # RISC-V auipc + jalr
+    if reloc.type.startswith('R_XTENSA_'):
+        return XTENSA_INSTRUCTION_LENGTH
+    return default
+
+
+def may_contain_xtensa_loop(code: bytes) -> bool:
+    """True if Xtensa code (little endian) may contain one of the zero-overhead
+    loop instructions loop, loopnez or loopgtz (BRI8 format: op0=6, n=3, m=1,
+    r=8..10). All byte offsets are checked instead of decoding the instructions,
+    since the code can contain alignment bytes: a false positive is possible,
+    a loop is not missed."""
+    return any(code[i] == 0x76 and 8 <= code[i + 1] >> 4 <= 10 for i in range(len(code) - 2))
+
 
 @dataclass
 class patch_entry:
@@ -139,8 +165,9 @@ def get_stencil_position(func: pelfy.elf_symbol) -> tuple[int, int]:
     function_size = func.section.fields['sh_size']
 
     # Check if jump is the last instruction and can be striped. The jump is at
-    # most 5 bytes long (x86 jmp), on RISC-V it is an auipc + jalr pair of 8 bytes
-    jump_length = 8 if get_last_relocation(func).type in DOUBLE_CALL_RELOCATIONS else 5
+    # most 5 bytes long (x86 jmp), on RISC-V it is an auipc + jalr pair of 8
+    # bytes, on Xtensa it is 3 bytes long
+    jump_length = _call_length(get_last_relocation(func), 5)
     if last_instr + jump_length >= function_size or get_thumb_padding(func, last_instr):
         end_index = last_instr
     else:
@@ -169,7 +196,9 @@ def get_thumb_padding(func: pelfy.elf_symbol, last_instr: int) -> bytes:
 def get_last_relocation(func: pelfy.elf_symbol) -> pelfy.elf_relocation:
     relocations = [r for r in func.relocations if r.type not in HINT_RELOCATIONS]
     assert relocations, f'No call function in stencil function {func.name}.'
-    return relocations[-1]
+    # The Xtensa assembler does not emit the relocations ordered by offset (the
+    # sort is stable: relocations at the same offset keep their order)
+    return sorted(relocations, key=lambda r: r.fields['r_offset'])[-1]
 
 
 def get_last_call_in_function(func: pelfy.elf_symbol) -> int:
@@ -189,7 +218,7 @@ def get_op_after_last_call_in_function(func: pelfy.elf_symbol) -> int:
     # Find last relocation in function
     reloc = get_last_relocation(func)
     assert reloc.bits <= 32, "Relocation segment might be larger then 32 bit"
-    call_length = 8 if reloc.type in DOUBLE_CALL_RELOCATIONS else 4
+    call_length = _call_length(reloc, 4)
     return reloc.fields['r_offset'] - func.offset_in_section + call_length
 
 
@@ -228,7 +257,18 @@ class stencil_database():
 
         self.thumb_mode = self.elf.symbols['entry_function_shell'].thumb_mode
 
+        # Xtensa: constants and addresses are loaded by l32r from literal
+        # sections (.literal.<function>), which are located in the code memory
+        # before the instruction (see get_literal_sections)
+        self.xtensa = self.elf.architecture == 'EM_XTENSA'
+        if self.xtensa:
+            assert self.byteorder == 'little', "Big endian not supported for Xtensa"
+
         self._relocation_cache: dict[tuple[str, bool], list[relocation_entry]] = {}
+        self._literal_cache: dict[str, list[int]] = {}
+        self._section_relocation_cache: dict[int, list[relocation_entry]] = {}
+        self._relocations_by_section: dict[int, list[pelfy.elf_relocation]] | None = None
+        self._alignment_cache: dict[str, int] = {}
         self._stencil_cache: dict[str, tuple[int, int, bytes]] = {}
 
         # Functions by code section index (with -ffunction-sections each
@@ -244,12 +284,85 @@ class stencil_database():
             return self._section_functions[symbol.section.index]
         return symbol
 
+    def is_literal_section(self, section: 'pelfy.elf_section | None') -> bool:
+        """True for an Xtensa literal section (.literal.<function>)"""
+        return self.xtensa and section is not None and section.name.startswith('.literal')
+
+    def get_literal_sections(self, name: str) -> list[int]:
+        """Returns the indexes of the literal sections the instructions (l32r) of a
+        function or stencil load from (Xtensa only, otherwise an empty list).
+
+        A literal section must be located in the code memory before the
+        instructions that load from it, within 256 KiB. Its relocations (see
+        get_section_relocations) differ for each stencil instance (e.g. the
+        addresses of the variables), each instance gets its own copy."""
+        if name not in self._literal_cache:
+            self._literal_cache[name] = sorted({section.index for r in self.elf.symbols[name].relocations
+                                                for section in (r.symbol.section,)
+                                                if section is not None and self.is_literal_section(section)})
+        return self._literal_cache[name]
+
+    def get_section_relocations(self, section_index: int) -> list[relocation_entry]:
+        """Returns the relocations of the data of a section (Xtensa literal
+        section), the patch offsets are relative to the start of the section"""
+        if section_index not in self._section_relocation_cache:
+            self._section_relocation_cache[section_index] = [
+                relocation_entry(target.name, target.info, target.fields['st_value'], target.fields['st_shndx'],
+                                 0, 0, reloc)
+                for reloc in self._raw_section_relocations(section_index)
+                for target in (self.resolve_section_symbol(reloc.symbol),)]
+        return self._section_relocation_cache[section_index]
+
+    def _raw_section_relocations(self, section_index: int) -> list[pelfy.elf_relocation]:
+        """Relocations applied to a section (without hint relocations)"""
+        if self._relocations_by_section is None:
+            self._relocations_by_section = {}
+            for reloc in self.elf.get_relocations():
+                if reloc.type not in HINT_RELOCATIONS:
+                    self._relocations_by_section.setdefault(reloc.target_section.index, []).append(reloc)
+        return self._relocations_by_section.get(section_index, [])
+
+    def _referenced_symbols(self, name: str) -> Iterable[pelfy.elf_symbol]:
+        """Symbols referenced by the relocations of a function, including the
+        relocations of its literal sections (Xtensa)"""
+        for reloc in self.elf.symbols[name].relocations:
+            yield reloc.symbol
+        for index in self.get_literal_sections(name):
+            for reloc in self._raw_section_relocations(index):
+                yield reloc.symbol
+
+    def get_stencil_alignment(self, name: str) -> int:
+        """Returns the required alignment of the start address of a stencil.
+        Xtensa: the instructions after a zero-overhead loop instruction are
+        aligned by the assembler relative to the start of the section, the
+        stencil keeps the alignment of its section"""
+        if name not in self._alignment_cache:
+            alignment = 1
+            if self.xtensa and may_contain_xtensa_loop(self.get_stencil_code(name)):
+                alignment = self.get_section_alignment(self.get_symbol_section_index(name))
+            self._alignment_cache[name] = alignment
+        return self._alignment_cache[name]
+
+    def get_alignment_padding(self, offset: int, alignment: int) -> bytes:
+        """Returns instructions (nop) that pad code at offset to the given
+        alignment. Xtensa: nop.n (2 bytes) and nop (3 bytes), a gap of 1 byte
+        is padded to the next alignment boundary"""
+        length = -offset % alignment
+        if length == 0:
+            return b''
+        assert self.xtensa, "Code padding only implemented for Xtensa"
+        if length == 1:
+            length += alignment
+        nops = length // 3 - (1 if length % 3 == 1 else 0)
+        padding = XTENSA_NOP * nops + XTENSA_NOP_N * ((length - 3 * nops) // 2)
+        assert len(padding) == length
+        return padding
+
     def const_sections_from_functions(self, symbol_names: Iterable[str]) -> list[int]:
         ret: set[int] = set()
 
         for name in symbol_names:
-            for reloc in self.elf.symbols[name].relocations:
-                sym = reloc.symbol
+            for sym in self._referenced_symbols(name):
                 if sym.section and sym.section.type == 'SHT_PROGBITS' and \
                    not sym.section.fields['sh_flags'] & SHF_EXECINSTR and \
                    sym.info != 'STT_FUNC' and not sym.name.startswith(('dummy_', 'ref_')):
@@ -322,6 +435,10 @@ class stencil_database():
             patch_entry list: patch instructions for the runner (a relocation
                 can span more than one instruction)
         """
+        if relocation.pelfy_reloc.type == 'R_XTENSA_SLOT0_OP':
+            # The patch depends on the alignment of the instruction address
+            return self._derive_patch(relocation, symbol_address, function_offset, base)
+
         # The patches of a relocation differ only by the two addresses: they are
         # derived once for the addresses 0 and then moved to the given addresses
         templates = relocation.patch_templates.get(base)
@@ -520,6 +637,50 @@ class stencil_database():
             # lea/ld/st (BOL format): (S + A) & 0xFFFF
             encoding = PatchEncoding.TRICORE_BOL
 
+        elif pr.type == 'R_XTENSA_32':
+            # Literal or data word: S + A (replaces full 32 bit)
+            pass
+
+        elif pr.type == 'R_XTENSA_SLOT0_OP':
+            # Operand of the instruction, the field depends on the opcode. P is
+            # the address of the instruction. l32r and call0 calculate the
+            # target from P rounded to 4 bytes: the runner calculates S + A - P,
+            # the difference to the rounded P is subtracted from the value. This
+            # requires that the code memory is 4 byte aligned.
+            instr = self.elf.read_bytes(pr.target_section['sh_offset'] + pr.fields['r_offset'], XTENSA_INSTRUCTION_LENGTH)
+            op0, n = instr[0] & 0xF, (instr[0] >> 4) & 0x3
+            flags |= PatchFlag.PC_REL
+            if op0 == 1:
+                # l32r (RI16): ((S + A) - ((P + 3) & ~3)) >> 2 with imm16 in
+                # bits 23..8, the literal is located before the instruction
+                value -= ((patch_offset + 3) & ~3) - patch_offset
+                mask = 0xFFFF00
+                shift = 2
+                distance = -262144
+            elif op0 == 5 and n == 0:
+                # call0 (CALL): ((S + A) - ((P & ~3) + 4)) >> 2 with offset in bits 23..6
+                value -= (patch_offset & ~3) + 4 - patch_offset
+                mask = 0xFFFFC0
+                shift = 2
+                distance = 524288
+            elif op0 == 6 and n == 0:
+                # j (CALL): (S + A) - (P + 4) with offset in bits 23..6
+                value -= 4
+                mask = 0xFFFFC0
+                distance = 131072
+            else:
+                raise NotImplementedError(f"R_XTENSA_SLOT0_OP for instruction {instr.hex()} in {pr.target_section.name} "
+                                          f"pointing to {pr.symbol.name} not implemented")
+            if base == PatchFlag.CODE:
+                # Target in the code memory: the distance is known
+                offset = value - patch_offset
+                if distance < 0:
+                    assert distance <= offset < 0, f"l32r literal out of range ({offset}) in {pr.target_section.name}"
+                else:
+                    assert -distance <= offset < distance, f"Jump/call target out of range ({offset}) in {pr.target_section.name}"
+                if shift:
+                    assert offset % 4 == 0, f"Target not 4 byte aligned in {pr.target_section.name}"
+
         else:
             raise NotImplementedError(f"Relocation type {pr.type} in {relocation.pelfy_reloc.target_section.name} pointing to {relocation.pelfy_reloc.symbol.name} not implemented")
 
@@ -563,8 +724,8 @@ class stencil_database():
             name = todo.pop()
             if name not in walked:
                 walked.add(name)
-                for r in self.elf.symbols[name].relocations:
-                    sym = self.resolve_section_symbol(r.symbol)
+                for referenced in self._referenced_symbols(name):
+                    sym = self.resolve_section_symbol(referenced)
                     if sym.info == 'STT_FUNC':
                         name_set.add(sym.name)
                         todo.append(sym.name)

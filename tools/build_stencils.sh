@@ -20,7 +20,7 @@
 set -eu
 
 ALL_TARGETS="x86_64 x86 arm64 armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv5
-             armv8mthumb armv81mthumb riscv32 riscv32imafc riscv64 tricore"
+             armv8mthumb armv81mthumb riscv32 riscv32imafc riscv64 tricore xtensa_esp32s3"
 
 # Configuration of a target:
 #   CC        compiler, the binutils have the same prefix (versioned names
@@ -31,8 +31,12 @@ ALL_TARGETS="x86_64 x86 arm64 armv6 armv7 armv7thumb armv7mthumb armv7mthumb_fpv
 #   LDFLAGS   flags for the linker
 #   STDINC    toolchain or picolibc: C headers for the stencils, picolibc for
 #             bare metal toolchains without C library
+#   TAIL_JUMPS  xtensa: the tail calls of the stencils to the result_*
+#             functions are made direct jumps (see compile_stencils)
+#   LIBGCC_SRC  xtensa: libgcc is built from source (see build_libgcc_xtensa)
+#             instead of taken from the toolchain
 target_config() {
-    CC= MATH=libm FLAGS= LDFLAGS= STDINC=toolchain
+    CC= MATH=libm FLAGS= LDFLAGS= STDINC=toolchain TAIL_JUMPS= LIBGCC_SRC=
     unset LIBGCC
     case $1 in
         x86_64)
@@ -91,6 +95,18 @@ target_config() {
             # instead of emitting relocations for linker relaxation
             FLAGS="-mcpu=tc27xx -foptimize-sibling-calls -Wa,--no-reloc"
             LDFLAGS="--mcpu=tc161" ;;
+        xtensa_esp32s3)  # Xtensa LX7 with single precision FPU (ESP32-S3)
+            # The toolchain is specific to the core configuration of the ESP32-S3
+            CC=xtensa-espressif_esp32s3_zephyr-elf-gcc MATH=fast STDINC=picolibc
+            # -mabi=call0: no tail calls with the default windowed ABI (each
+            # function starts with entry and returns by retw), call0 code is
+            # called from the windowed runner by an ABI shim
+            # -foptimize-sibling-calls: not enabled by -O3 for Xtensa
+            # --no-link-relax: the assembler resolves branches and loops to
+            # local labels itself instead of emitting relocations for them
+            FLAGS="-mabi=call0 -foptimize-sibling-calls -Wa,--no-link-relax"
+            TAIL_JUMPS=xtensa
+            LIBGCC_SRC=xtensa ;;  # The libgcc of the toolchain uses the windowed ABI
         *)
             echo "Unknown target: $1 (targets: $(echo $ALL_TARGETS))" >&2
             exit 1 ;;
@@ -107,7 +123,7 @@ COMMON_FLAGS="-O3 -fno-pic -ffunction-sections -fno-stack-protector -fno-math-er
 FAST_FUNCTIONS="sinf cosf tanf atanf atan2f asinf acosf expf logf powf"
 
 # Toolchains not in PATH (Docker image or local installation)
-PATH="$PATH:/opt/tricore/bin"
+PATH="$PATH:/opt/tricore/bin:$HOME/zephyr-sdk-1.0.1/gnu/xtensa-espressif_esp32s3_zephyr-elf/bin"
 
 source tools/get_libm_sources.sh
 
@@ -166,6 +182,44 @@ build_fast_math() {
     ${PREFIX}ld $LDFLAGS -r --gc-sections $(printf -- '-u %s ' $FAST_FUNCTIONS) $dir/*.o -o $1/fast.o
 }
 
+# Compiles build/stencils/stencils.c to $dir/stencils.o with the compiler
+# command $@
+compile_stencils() {
+    if [[ $TAIL_JUMPS == xtensa ]]; then
+        # gcc emits tail calls as the j.l macro, which the assembler expands
+        # to an indirect jump (l32r + jx) to a target in another section. The
+        # tail calls to the result_* functions are made direct jumps (j, 3
+        # bytes, range +-128 KiB), which copapy strips (the next stencil
+        # follows directly). The assembler option --no-transform would do
+        # this too, but it also turns off the alignment of loops.
+        "$@" -S build/stencils/stencils.c -o $dir/stencils.s
+        sed -E 's/^\tj\.l\t(result_[A-Za-z0-9_]+), a[0-9]+$/\tj\t\1/' $dir/stencils.s > $dir/stencils_j.s
+        "$@" -c $dir/stencils_j.s -o $dir/stencils.o
+    else
+        "$@" -c build/stencils/stencils.c -o $dir/stencils.o
+    fi
+}
+
+# Assembles the functions of libgcc/config/xtensa/lib1funcs.S (integer and
+# soft float helpers) with the flags of the target to the archive $1/libgcc/libgcc.a
+build_libgcc_xtensa() {
+    local dir=$1/libgcc src=$GCC_SRC/libgcc/config/xtensa
+    get_libgcc_xtensa_sources
+    mkdir -p $dir
+    # LIB1ASMFUNCS of libgcc/config/xtensa/t-xtensa
+    for func in _mulsi3 _divsi3 _modsi3 _udivsi3 _umodsi3 _umulsidi3 _clz _clrsbsi2 \
+                _clzsi2 _ctzsi2 _ffssi2 _ashldi3 _ashrdi3 _lshrdi3 _bswapsi2 _bswapdi2 \
+                _negsf2 _addsubsf3 _mulsf3 _divsf3 _cmpsf2 _fixsfsi _fixsfdi _fixunssfsi \
+                _fixunssfdi _floatsisf _floatunsisf _sqrtf _recipsf2 _rsqrtsf2 _floatdisf \
+                _floatundisf _negdf2 _addsubdf3 _muldf3 _divdf3 _cmpdf2 _fixdfsi _fixdfdi \
+                _fixunsdfsi _fixunsdfdi _floatsidf _floatunsidf _floatdidf _floatundidf \
+                _truncdfsf2 _extendsfdf2 _sqrt _recipdf2 _rsqrtdf2; do
+        $CC $FLAGS -DL$func -I$src -c $src/lib1funcs.S -o $dir/$func.o
+    done
+    rm -f $dir/libgcc.a
+    ${PREFIX}ar rcs $dir/libgcc.a $dir/*.o
+}
+
 build_target() {
     local target=$1 dir=build/stencils/$1 dest=src/copapy/obj/stencils_$1_O3.o
     echo "-------------- $target --------------"
@@ -185,14 +239,30 @@ build_target() {
     fi
 
     if [[ $STDINC == picolibc ]]; then
-        $LIBM_CC -c build/stencils/stencils.c -o $dir/stencils.o
+        compile_stencils $LIBM_CC
     else
-        $CC $CFLAGS -c build/stencils/stencils.c -o $dir/stencils.o
+        compile_stencils $CC $CFLAGS
+    fi
+
+    local libgcc
+    if [[ $LIBGCC_SRC == xtensa ]]; then
+        build_libgcc_xtensa $dir
+        libgcc=$dir/libgcc/libgcc.a
+    else
+        libgcc=$($CC ${LIBGCC-$FLAGS} -print-libgcc-file-name)
     fi
 
     # --strip-debug: the debug information of libgcc is not used
-    ${PREFIX}ld $LDFLAGS -r --strip-debug $dir/stencils.o $math_objs \
-        $($CC ${LIBGCC-$FLAGS} -print-libgcc-file-name) -o $dest
+    ${PREFIX}ld $LDFLAGS -r --strip-debug $dir/stencils.o $math_objs $libgcc -o $dest
+
+    if [[ $LIBGCC_SRC ]]; then
+        # Only a part of libgcc is built: no other function may be missing
+        local undefined=$(${PREFIX}nm -u $dest | awk '{print $2}' | grep -v -E '^(result_|dummy_|ref_)' || true)
+        if [[ $undefined ]]; then
+            echo "Undefined functions in $dest: $undefined" >&2
+            exit 1
+        fi
+    fi
 
     ${PREFIX}objdump -d -x $dest > build/stencils/stencils_$1_O3.asm
 }

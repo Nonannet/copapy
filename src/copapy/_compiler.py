@@ -1,6 +1,6 @@
 from typing import Generator, Iterable, Any, Sequence
 from . import _binwrite as binw
-from ._stencils import stencil_database, patch_entry, TRICORE_BRANCH_RELOCATIONS
+from ._stencils import stencil_database, patch_entry, relocation_entry, TRICORE_BRANCH_RELOCATIONS
 from collections import defaultdict, deque
 import heapq
 import struct
@@ -625,17 +625,113 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
         dw.write_int(lengths)
         dw.write_bytes(sdb.get_section_data(section_id))
 
+    # Literal sections (Xtensa): l32r loads only from the code memory before
+    # the instruction, the literal sections are located at the start of the
+    # code memory. The auxiliary functions share one copy of their literal
+    # sections, each stencil instance has its own copy (its relocations differ)
+    literal_layout: list[tuple[int, int]] = []  # Section index and code offset of each copy
+    literal_len = 0
+
+    def place_literals(name: str, lookup: dict[int, int]) -> dict[int, int]:
+        nonlocal literal_len
+        for index in sdb.get_literal_sections(name):
+            if index not in lookup:
+                alignment = sdb.get_section_alignment(index)
+                literal_len = (literal_len + alignment - 1) // alignment * alignment
+                lookup[index] = literal_len
+                literal_layout.append((index, literal_len))
+                literal_len += sdb.get_section_size(index)
+        return lookup
+
+    aux_literals: dict[int, int] = {}
+    for name in aux_function_names:
+        place_literals(name, aux_literals)
+    stencil_literals = [[place_literals(node.name, {}) for _, node in p.extended_output_ops] for p in prepared]
+    assert not sdb.get_literal_sections('entry_function_shell'), "Literals in entry_function_shell not supported"
+
     # prep auxiliary_functions
-    code_section_layout, func_addr_lookup, aux_func_len = get_aux_func_layout(aux_function_names, sdb)
+    code_section_layout, func_addr_lookup, aux_func_len = get_aux_func_layout(aux_function_names, sdb, literal_len)
 
     # Prepare program code and relocations
     section_addr_lookup = {id: offs for id, offs, _ in section_mem_layout}
+
+    def stencil_patches(reloc: relocation_entry, node: Node, associated_net: Net | None,
+                        object_addr_lookup: dict[Net, int], offset: int, next_offset: int,
+                        literals: dict[int, int]) -> list[patch_entry]:
+        """Patches for a relocation of a stencil instance at offset or of the
+        copy of its literal section at offset; next_offset is the address of
+        the following stencil, literals the addresses of the literal copies"""
+        if reloc.target_in_code:
+            # Branch to a label inside the stencil
+            label_addr = offset + reloc.target_symbol_offset - reloc.function_offset - reloc.start
+            return sdb.get_patch(reloc, label_addr, offset, binw.PatchFlag.CODE)
+
+        if reloc.target_section_index in literals:
+            # Load from the literal section copy of the stencil instance (Xtensa l32r)
+            return sdb.get_patch(reloc, literals[reloc.target_section_index], offset, binw.PatchFlag.CODE)
+
+        if reloc.target_symbol_info in ('STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'):
+            if reloc.target_symbol_name.startswith('ref_'):
+                # Patch addresses of array op arguments (ref_arg<n>) and result (ref_out)
+                assert isinstance(node, ArrayOp), f"Memory reference in non array op {node.name}"
+                slot = reloc.target_symbol_name[4:]
+                ref_net = node.result if slot == 'out' else node.args[int(slot[3:])]
+                return sdb.get_patch(reloc, object_addr_lookup[ref_net], offset, binw.PatchFlag.DATA)
+            if reloc.target_symbol_name.startswith('dummy_'):
+                # Patch for write and read addresses to/from heap variables
+                assert associated_net, f"Relocation found but no net defined for operation {node.name}"
+                obj_addr = object_addr_lookup[associated_net]
+                return sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
+            if reloc.target_symbol_name.startswith('result_'):
+                # Set return jump address to address of following stencil
+                return sdb.get_patch(reloc, next_offset, offset, binw.PatchFlag.CODE)
+            # Patch constants addresses on heap
+            assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {node.name} missing: {reloc.pelfy_reloc.symbol.name}"
+            obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
+            return sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
+
+        if reloc.target_symbol_info == 'STT_FUNC':
+            func_addr = func_addr_lookup[reloc.target_symbol_name]
+            return sdb.get_patch(reloc, func_addr, offset, binw.PatchFlag.CODE)
+
+        raise ValueError(f"Unsupported: {node.name} {reloc.target_symbol_info} {reloc.target_symbol_name}")
+
+    def aux_patches(reloc: relocation_entry, name: str, start: int) -> list[patch_entry]:
+        """Patches for a relocation of an auxiliary function at start or of
+        the copy of its literal section at start"""
+        if not reloc.target_section_index:
+            if reloc.pelfy_reloc.type in TRICORE_BRANCH_RELOCATIONS:
+                # Branch to a local label without symbol
+                return sdb.get_patch(reloc, 0, start, binw.PatchFlag.CODE)
+            assert reloc.pelfy_reloc.type == 'R_ARM_V4BX', (reloc.pelfy_reloc.type, name, reloc.pelfy_reloc.symbol.name)
+            return []
+
+        if reloc.target_in_code:
+            # Branch to a label inside the function
+            label_addr = start + reloc.target_symbol_offset - reloc.function_offset
+            return sdb.get_patch(reloc, label_addr, start, binw.PatchFlag.CODE)
+
+        if reloc.target_section_index in aux_literals:
+            # Load from the literal section (Xtensa l32r)
+            return sdb.get_patch(reloc, aux_literals[reloc.target_section_index], start, binw.PatchFlag.CODE)
+
+        if reloc.target_symbol_info in {'STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'}:
+            # Patch constants/variable addresses on heap
+            assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {name} missing: {reloc.pelfy_reloc.symbol.name}"
+            obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
+            return sdb.get_patch(reloc, obj_addr, start, binw.PatchFlag.DATA)
+
+        if reloc.target_symbol_info == 'STT_FUNC':
+            func_addr = func_addr_lookup[reloc.target_symbol_name]
+            return sdb.get_patch(reloc, func_addr, start, binw.PatchFlag.CODE)
+
+        raise ValueError(f"Unsupported: {name=} {reloc.target_symbol_info=} {reloc.target_symbol_name=} {reloc.target_section_index}")
 
     all_variables: list[dict[Net, tuple[int, int, str]]] = []
     entry_points: list[int] = []
     offset = aux_func_len
 
-    for p, variable_mem_layout in zip(prepared, variable_mem_layouts):
+    for p, variable_mem_layout, literal_lookups in zip(prepared, variable_mem_layouts, stencil_literals):
         variables: dict[Net, tuple[int, int, str]] = {}
 
         # Heap variables
@@ -685,47 +781,30 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
         data_list.append(data)
         offset += len(data)
 
-        for associated_net, node in p.extended_output_ops:
+        for (associated_net, node), literals in zip(p.extended_output_ops, literal_lookups):
             assert node.name in sdb.stencil_definitions, f"- Warning: {node.name} stencil not found"
+
+            # Stencils that require an alignment (Xtensa loops) are padded by nops
+            padding = sdb.get_alignment_padding(offset, sdb.get_stencil_alignment(node.name))
+            if padding:
+                data_list.append(padding)
+                offset += len(padding)
+
             data = sdb.get_stencil_code(node.name)
             data_list.append(data)
+            next_offset = offset + len(data)
 
             for reloc in sdb.get_relocations(node.name, stencil=True):
-                if reloc.target_in_code:
-                    # Branch to a label inside the stencil
-                    label_addr = offset + reloc.target_symbol_offset - reloc.function_offset - reloc.start
-                    patches = sdb.get_patch(reloc, label_addr, offset, binw.PatchFlag.CODE)
+                patch_list.extend(stencil_patches(reloc, node, associated_net, object_addr_lookup,
+                                                  offset, next_offset, literals))
 
-                elif reloc.target_symbol_info in ('STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'):
-                    if reloc.target_symbol_name.startswith('ref_'):
-                        # Patch addresses of array op arguments (ref_arg<n>) and result (ref_out)
-                        assert isinstance(node, ArrayOp), f"Memory reference in non array op {node.name}"
-                        slot = reloc.target_symbol_name[4:]
-                        ref_net = node.result if slot == 'out' else node.args[int(slot[3:])]
-                        patches = sdb.get_patch(reloc, object_addr_lookup[ref_net], offset, binw.PatchFlag.DATA)
-                    elif reloc.target_symbol_name.startswith('dummy_'):
-                        # Patch for write and read addresses to/from heap variables
-                        assert associated_net, f"Relocation found but no net defined for operation {node.name}"
-                        obj_addr = object_addr_lookup[associated_net]
-                        patches = sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
-                    elif reloc.target_symbol_name.startswith('result_'):
-                        # Set return jump address to address of following stencil
-                        patches = sdb.get_patch(reloc, offset + len(data), offset, binw.PatchFlag.CODE)
-                    else:
-                        # Patch constants addresses on heap
-                        assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {node.name} missing: {reloc.pelfy_reloc.symbol.name}"
-                        obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
-                        patches = sdb.get_patch(reloc, obj_addr, offset, binw.PatchFlag.DATA)
+            # Literal section copies of the stencil instance (Xtensa)
+            for index, literal_offset in literals.items():
+                for reloc in sdb.get_section_relocations(index):
+                    patch_list.extend(stencil_patches(reloc, node, associated_net, object_addr_lookup,
+                                                      literal_offset, next_offset, literals))
 
-                elif reloc.target_symbol_info == 'STT_FUNC':
-                    func_addr = func_addr_lookup[reloc.target_symbol_name]
-                    patches = sdb.get_patch(reloc, func_addr, offset, binw.PatchFlag.CODE)
-                else:
-                    raise ValueError(f"Unsupported: {node.name} {reloc.target_symbol_info} {reloc.target_symbol_name}")
-
-                patch_list.extend(patches)
-
-            offset += len(data)
+            offset = next_offset
 
         data = sdb.get_function_code('entry_function_shell', 'end')
         data_list.append(data)
@@ -752,31 +831,18 @@ def compile_programs(programs: Sequence[tuple[Iterable[Node], dict[Node, int]]],
     # Patch aux functions
     for name, start in func_addr_lookup.items():
         for reloc in sdb.get_relocations(name):
+            patch_list.extend(aux_patches(reloc, name, start))
 
-            if not reloc.target_section_index:
-                if reloc.pelfy_reloc.type in TRICORE_BRANCH_RELOCATIONS:
-                    # Branch to a local label without symbol
-                    patch_list.extend(sdb.get_patch(reloc, 0, start, binw.PatchFlag.CODE))
-                else:
-                    assert reloc.pelfy_reloc.type == 'R_ARM_V4BX', (reloc.pelfy_reloc.type, name, reloc.pelfy_reloc.symbol.name)
-
-            elif reloc.target_in_code:
-                # Branch to a label inside the function
-                label_addr = start + reloc.target_symbol_offset - reloc.function_offset
-                patch_list.extend(sdb.get_patch(reloc, label_addr, start, binw.PatchFlag.CODE))
-
-            elif reloc.target_symbol_info in {'STT_OBJECT', 'STT_NOTYPE', 'STT_SECTION'}:
-                # Patch constants/variable addresses on heap
-                assert reloc.target_section_index in section_addr_lookup, f"- Function or object in {name} missing: {reloc.pelfy_reloc.symbol.name}"
-                obj_addr = reloc.target_symbol_offset + section_addr_lookup[reloc.target_section_index]
-                patch_list.extend(sdb.get_patch(reloc, obj_addr, start, binw.PatchFlag.DATA))
-
-            elif reloc.target_symbol_info == 'STT_FUNC':
-                func_addr = func_addr_lookup[reloc.target_symbol_name]
-                patch_list.extend(sdb.get_patch(reloc, func_addr, start, binw.PatchFlag.CODE))
-
-            else:
-                raise ValueError(f"Unsupported: {name=} {reloc.target_symbol_info=} {reloc.target_symbol_name=} {reloc.target_section_index}")
+    # Literal sections (Xtensa): copy and patch, the relocations of the literal
+    # copies of the stencil instances are already in patch_list
+    for index, literal_offset in literal_layout:
+        dw.write_com(binw.Command.COPY_CODE)
+        dw.write_int(literal_offset)
+        dw.write_int(sdb.get_section_size(index))
+        dw.write_bytes(sdb.get_section_data(index))
+    for index, literal_offset in aux_literals.items():
+        for reloc in sdb.get_section_relocations(index):
+            patch_list.extend(aux_patches(reloc, f'literal section {index}', literal_offset))
 
     # write entry function code
     dw.write_com(binw.Command.COPY_CODE)

@@ -103,6 +103,14 @@ extern int x86_64_abi_shim(entry_point_t entry_point);
 static inline int call_entry_point(entry_point_t fp) {
     return x86_64_abi_shim(fp);
 }
+#elif defined(__XTENSA__) && !defined(__XTENSA_CALL0_ABI__)
+/* The program code uses the call0 ABI, the runner the windowed ABI
+   (xtensa_call0_shim.S) */
+extern int xtensa_call0_shim(entry_point_t entry_point);
+
+static inline int call_entry_point(entry_point_t fp) {
+    return xtensa_call0_shim(fp);
+}
 #else
 static inline int call_entry_point(entry_point_t fp) {
     return fp();

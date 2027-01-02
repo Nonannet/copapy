@@ -53,5 +53,8 @@ for target in $TARGETS; do
         tricore)
             # Bare metal runner for qemu-system-tricore
             bash tools/tricore/build.sh ;;
+        xtensa_esp32s3)
+            # Bare metal runner for qemu-system-xtensa
+            bash tools/xtensa/build.sh ;;
     esac
 done
